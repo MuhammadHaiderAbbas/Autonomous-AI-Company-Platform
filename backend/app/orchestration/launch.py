@@ -312,7 +312,7 @@ async def site_deploy(ctx: TaskContext) -> Finalizer:
             raise GitHubError("The new repository has no initial commit yet", retryable=True)
         files = render_site(launch.landing_copy, product_name=product.name, company_name=ctx.company.name,
                             contact_email=launch.contact_email, api_base=launch.api_base, site_key=launch.site_key,
-                            site_url=launch.site_url)
+                            site_url=launch.site_url, app_live=launch.app_published_at is not None)
         sha = await gh.commit_files(full, branch=branch, base_sha=head,
                                     files=[FileWrite(path, content) for path, content in files.items()],
                                     message="Publish the landing page (ACOS)", create_branch=False)
@@ -659,6 +659,9 @@ async def request_review(session: AsyncSession, company: Company, user_id: uuid.
 async def cancel_launch(session: AsyncSession, company: Company, user_id: uuid.UUID, launch: Launch) -> Launch:
     if launch.status == "cancelled":
         raise HTTPException(status.HTTP_409_CONFLICT, "This launch is already closed")
+    if launch.app_status in ("building", "awaiting_approval", "publishing"):
+        raise HTTPException(status.HTTP_409_CONFLICT, "The app is being built or published. Let that finish (or "
+                                                      "cancel the app build) before closing the waitlist.")
     was_live = launch.published_at is not None
     launch.status, launch.closed_at = "cancelled", now()
     await session.execute(
@@ -682,7 +685,9 @@ async def cancel_launch(session: AsyncSession, company: Company, user_id: uuid.U
         company.stage = "built"
     audit(session, action="launch.closed" if was_live else "launch.cancelled", company_id=company.id,
           actor_type="user", actor_id=user_id, actor_name="Owner", resource_type="launch", resource_id=launch.id,
-          summary="Closed the waitlist: the page no longer accepts signups. The site repository stays on GitHub."
+          summary="Closed the waitlist: the page no longer accepts signups. "
+                  + ("The site repository and the app stay on GitHub." if launch.app_published_at
+                     else "The site repository stays on GitHub.")
           if was_live else "Cancelled the launch before the page was published")
     return launch
 

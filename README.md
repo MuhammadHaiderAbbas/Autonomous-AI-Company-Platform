@@ -4,12 +4,17 @@ ACOS is a web platform where teams of AI agents run software companies. Each com
 They research IT markets from live sources, pick the best-evidenced opportunity, turn it into a product specification
 and architecture, and then **build it**: coding agents write the product in its own GitHub repository, one tested pull
 request at a time. Then a growth team **launches it**: a landing page with a waitlist on GitHub Pages, launch posts and
-replies drafted for you to send, and real visit and signup numbers. You watch everything from one dashboard and step in
-only when they reach the limits you set.
+replies drafted for you to send, and real visit and signup numbers. Once the waitlist proves demand, the engineers
+**ship it**: the product becomes a browser app published next to its landing page, and the waitlist is invited. You
+watch everything from one dashboard and step in only when they reach the limits you set.
+
+**Website:** <https://muhammadhaiderabbas.github.io/Autonomous-AI-Company-Platform/> (the dashboard is at
+[`/app/`](https://muhammadhaiderabbas.github.io/Autonomous-AI-Company-Platform/app/) and connects to your own ACOS
+server; see [The ACOS website](#the-acos-website-on-github-pages)).
 
 ![Company overview](docs/screenshots/company.png)
 
-**Version 0.3.0** adds the launch phase:
+**Version 0.4.0** adds the ship phase:
 
 - Owner login; multiple companies, each fully isolated from the others.
 - A gateway that works with several AI providers.
@@ -17,12 +22,16 @@ only when they reach the limits you set.
 - Coding agents that build the chosen product in a GitHub repository through pull requests, with CI as the gate, a
   code review by the CTO and your approval before each merge.
 - Free hosting from this repository (Render + Neon), deployed by GitHub Actions after CI passes.
-- **New:** a growth team that publishes a landing page with a waitlist for each built product on GitHub Pages (free),
-  counts visits and signups without cookies, and drafts launch posts and replies to waitlist messages for you to edit
-  and send yourself.
+- A growth team that publishes a landing page with a waitlist for each built product on GitHub Pages (free), counts
+  visits and signups without cookies, and drafts launch posts and replies to waitlist messages for you to edit and
+  send yourself.
+- **New:** once the waitlist reaches its goal, coding agents build the product as a browser app through the same pull
+  requests, CI and reviews. With your approval it is published on GitHub Pages under a strict security policy, the
+  landing page gets an "Open the app" button, app opens are counted, and an invitation to the waitlist is drafted for
+  you to send. Later changes go through the same steps.
+- **New:** this repository's own website: a public ACOS homepage and the dashboard, on GitHub Pages.
 
-Hosting the product apps themselves (once a waitlist proves demand) and payments are later phases (see
-[Roadmap](#roadmap)).
+Payments are a later phase (see [Roadmap](#roadmap)).
 
 ## What it does
 
@@ -79,12 +88,38 @@ privacy notice; everything else is the agents' work:
 6. Signups and visits arrive back in ACOS. **Echo (Support Specialist)** drafts replies to waitlist messages; you send
    them from your own email. **Review results** asks Nova to assess the numbers and recommend what to do next.
 
-The decision to build and host the real app waits for real demand: a review can only recommend it once the waitlist
-reaches the signup goal you set.
+The decision to build the real app waits for real demand: a review can only recommend it once the waitlist reaches
+the signup goal you set.
 
 ![Launch results](docs/screenshots/launch.png)
 
 ![A published landing page (simulation mode)](docs/screenshots/landing-page.png)
+
+### Shipping the app
+
+When the waitlist reaches its signup goal, the Launch tab's app card offers **Build the app** (before that, **Build
+it anyway** asks you to confirm). The app is a static browser app: it runs in each visitor's browser and keeps their
+data there, so there is no server to host or pay for.
+
+1. **Forge (CTO)** plans the app as a few pull requests in `web/` of the product repository and adds its CI: the app's
+   own unit tests plus a platform check that fails on anything the published app's security policy would block
+   (inline scripts, remote files, network requests, `eval`, npm dependencies, binary files).
+2. **Byte** writes each pull request; CI and Forge's review gate it as in the build phase, and agents may change
+   nothing outside `web/`.
+3. **You** approve shipping it (**Approve and ship**), or reject it with a note to have the engineers change it first.
+   Automatic shipping can be turned on in Settings.
+4. The platform copies the app (not its tests or tooling) to `app/` of the landing page's repository and publishes it
+   at `<landing page>/app/`. Every HTML page gets a Content-Security-Policy written by the platform, placed before the
+   app's own markup: the app can load only its own files and cannot send what people type to any server. The only
+   request allowed is an anonymous "app opened" count back to ACOS.
+5. The landing page gets an **Open the app** button, and **Nova** drafts an invitation email to the waitlist, with a
+   tracked link, for you to send from your own email.
+6. **Request a change** on the app card sends your note to the engineers; the update goes through pull requests and
+   your approval again, and files the app no longer has are removed from the site.
+
+![The app card on the Launch tab](docs/screenshots/app-live.png)
+
+![A shipped app on GitHub Pages (simulation mode)](docs/screenshots/app.png)
 
 ![Research and evidence](docs/screenshots/research.png)
 
@@ -111,6 +146,8 @@ When a limit is reached, the company **pauses and asks you** through an approval
 | A pull request still fails after its fix attempts | The build pauses | The engineer gets more attempts, with your note as guidance |
 | A landing page (or a revision) is ready | It waits for you (unless auto-publish is on) | It is published on GitHub Pages; reject with a note to have it rewritten |
 | GitHub Pages fails to publish | The launch pauses | Publishing is retried |
+| You start the app build before the waitlist reaches its goal | You are asked to confirm, and the decision is recorded | The app is built |
+| The app (or a change to it) passed CI and review | It waits for you (unless automatic shipping is on) | It is published; reject with a note to have it changed, or without one to keep it unpublished |
 
 Agents never see or set their own budget, and the platform enforces the limits itself, not the agents' prompts.
 
@@ -121,6 +158,8 @@ Agents never see or set their own budget, and the platform enforces the limits i
 - **Visits and signups** are counted by ACOS itself from the landing page, never reported by an agent. Visits are a
   lower bound: they are not counted for browsers that send Do Not Track or Global Privacy Control. Landing pages are
   told never to invent testimonials, user counts or logos.
+- **App opens** are counted the same way, per source (`?utm_source=landing` from the landing page's button,
+  `waitlist` from the invitation).
 - In **simulation mode**, agents produce clearly labelled `Simulated` output at no cost. Simulation is the default
   until you configure an AI provider. Research sources are still fetched live.
 
@@ -269,8 +308,8 @@ uv run python -m tests.fake_github --port 8765
 
 Then start the API and the worker with `GITHUB_API_URL=http://127.0.0.1:8765` set in both terminals, and connect any
 token starting with `ghp_test` under **Integrations**. The fake also stands in for GitHub Pages: published landing
-pages are served at `http://127.0.0.1:8765/pages-site/<owner>/<repo>/`, and their waitlist forms post to your local
-API, so you can try a whole launch offline.
+pages are served at `http://127.0.0.1:8765/pages-site/<owner>/<repo>/` (and shipped apps under `app/` there), and
+their forms and counters post to your local API, so you can try a whole launch and ship offline.
 
 ```bash
 cd backend
@@ -308,6 +347,22 @@ The root [`Dockerfile`](Dockerfile) builds one container with the dashboard, the
 **[docs/DEPLOY.md](docs/DEPLOY.md)** walks through it step by step (about 20 minutes), including the limits of the
 free tiers: the service sleeps after about 15 minutes without traffic, which pauses the agents until you return.
 
+### The ACOS website on GitHub Pages
+
+[`.github/workflows/pages.yml`](.github/workflows/pages.yml) publishes this repository's website on every push to
+`main` that changes it:
+
+- `/`: the ACOS homepage ([`site/`](site/)), plain HTML and CSS.
+- `/app/`: the dashboard, built for GitHub Pages. It talks to an ACOS server (the `ACOS_URL` repository variable by
+  default, or one you enter on the sign-in page), so the server must allow the origin
+  `https://<your-user>.github.io` in `CORS_ORIGINS` (the Render blueprint sets it for this repository). Your session
+  token stays in memory only, because product apps are published on the same `github.io` origin; reloading the page
+  signs you out.
+
+**One-time setup:** in the repository's **Settings → Pages**, set **Source** to **GitHub Actions**. With the default
+"Deploy from a branch", GitHub shows this README instead of the website. [docs/DEPLOY.md](docs/DEPLOY.md#7-the-acos-website-on-github-pages)
+has the details.
+
 ### A small VPS (a few pounds a month)
 
 For agents that never sleep, run `docker compose up` on a small VPS and put a TLS reverse proxy such as Caddy in front
@@ -326,7 +381,9 @@ of port 8080.
 
 - `ENVIRONMENT=production`
 - `PUBLIC_URL`: the public HTTPS address of ACOS (on Render, `RENDER_EXTERNAL_URL` is used automatically). Landing
-  pages send waitlist signups to it, so it must be reachable from the internet.
+  pages and apps send signups and anonymous counts to it, so it must be reachable from the internet.
+- `CORS_ORIGINS`: the origins allowed to use the dashboard API from a browser, such as `https://<your-user>.github.io`
+  for the dashboard on GitHub Pages. The dashboard served by ACOS itself needs no entry.
 - Strong random `JWT_SECRET` and `SECRETS_KEY`
 - `ALLOW_REGISTRATION=false`, and `REGISTRATION_CODE` if the URL is public before you create your account
 - HTTPS
@@ -362,6 +419,10 @@ of port 8080.
   - Visits are stored only as daily counts per source; no IP addresses, cookies or user agents are kept.
   - Signup emails are never sent to AI models (the support agent sees messages only) or written to the audit log.
     You can export the list as CSV or delete an address on request.
+- **Shipped apps are boxed in too.** Agent-written app code is published only after CI, review and (by default) your
+  approval, and every page carries a platform-written Content-Security-Policy before any of the app's markup: no
+  scripts or files from other servers, no inline scripts, and no network requests except an anonymous open count.
+  What people type into an app stays in their browser.
 - Passwords are hashed with Argon2; sessions use signed JWTs.
 
 See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the design, the threat model and the known limitations.
@@ -372,13 +433,14 @@ See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the design, the threat mode
 backend/              FastAPI API, worker, orchestration, AI gateway (Python, uv)
   app/api/            HTTP endpoints
   app/ai/             AI gateway, providers (anthropic, openai, ollama, mock), pricing
-  app/orchestration/  task engine, agent handlers (research, build, launch), company lifecycle, worker
-  app/build/          GitHub client, repository scaffold and CI templates, change validation
-  app/launch/         landing-page template, public endpoint guards, launch metrics
+  app/orchestration/  task engine, agent handlers (research, build, launch, ship), company lifecycle, worker
+  app/build/          GitHub client, repository scaffold and CI templates (web.py for apps), change validation
+  app/launch/         landing-page template, published-app security (app_site.py), public endpoint guards, metrics
   app/research/       live research sources
   migrations/         Alembic migrations (schema, RLS policies, audit triggers)
-  tests/              isolation, lifecycle, build, launch, gateway and provider tests; fake_github.py
+  tests/              isolation, lifecycle, build, launch, ship, gateway and provider tests; fake_github.py
 frontend/             React dashboard (Vite, TypeScript, Tailwind)
+site/                 the ACOS homepage, published with the dashboard by .github/workflows/pages.yml
 deploy/               database init script for Docker
 docs/                 architecture notes, deployment guide and screenshots
 Dockerfile            single-service image (dashboard + API + worker) for free hosting
@@ -391,8 +453,9 @@ render.yaml           Render blueprint
    approval before merges.~~ Done in v0.2.
 2. ~~**Launch:** landing pages with a waitlist, privacy-friendly analytics, and marketing and support agents that
    draft for the owner.~~ Done in v0.3.
-3. **Ship the app:** once a waitlist reaches its goal, deploy the product itself (with owner approval) and invite the
-   waitlist.
+3. ~~**Ship the app:** once a waitlist reaches its goal, deploy the product itself (with owner approval) and invite
+   the waitlist.~~ Done in v0.4, as browser apps on GitHub Pages. Apps that need a server of their own are a later
+   step.
 4. **Revenue:** payment integrations (e.g. Stripe), with revenue recorded only from verified payment events.
 5. **Memory and tools:** vector memory per company, more research sources, per-agent tool permissions.
 6. **Scale:** a separate migration-owner database role, shared rate limits across instances, and multiple workers

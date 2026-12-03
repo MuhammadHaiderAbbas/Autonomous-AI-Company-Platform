@@ -254,7 +254,8 @@ async def test_launch_publishes_after_owner_approval_and_collects_a_waitlist(cli
     assert (m["visits"], m["signups"], m["messages"], m["unanswered_messages"]) == (4, 2, 1, 1)
     assert m["conversion_rate"] == 0.5 and m["goal_progress"] == 0.08 and m["days_live"] == 1
     assert {r["source"]: (r["visits"], r["signups"]) for r in m["by_source"]} == {"hn": (3, 1), "reddit": (1, 1)}
-    assert m["by_day"][-1] == {"day": m["by_day"][-1]["day"], "visits": 4, "signups": 2} and len(m["by_day"]) == 30
+    assert m["by_day"][-1] == {"day": m["by_day"][-1]["day"], "visits": 4, "signups": 2, "app_opens": 0}
+    assert len(m["by_day"]) == 30 and m["app_opens"] == 0 and m["app_sources"] == []
     listed = (await _get(client, owner, f"/companies/{cid}/launches"))[0]
     assert (listed["visits"], listed["signups"]) == (4, 2)
 
@@ -455,4 +456,4 @@ async def test_every_company_table_forces_row_level_security():
         ))).all()
     unprotected = {r.relname for r in rows if not (r.relrowsecurity and r.relforcerowsecurity)}
     assert unprotected == {"users", "worker_heartbeats", "alembic_version"}
-    assert {"launches", "waitlist_signups", "page_views", "content_drafts"} <= {r.relname for r in rows}
+    assert {"launches", "waitlist_signups", "page_views", "content_drafts", "app_opens"} <= {r.relname for r in rows}

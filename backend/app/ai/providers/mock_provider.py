@@ -12,6 +12,7 @@ import hashlib
 import json
 from typing import Any
 
+from app.ai.providers import mock_web
 from app.ai.types import LLMRequest, LLMResult, ProviderError
 from app.orchestration import outputs as o
 
@@ -222,6 +223,22 @@ class MockProvider:
 
     def _build_plan(self, h: dict) -> o.BuildPlan:
         name = str(h.get("product_name") or "Product")
+        if h.get("kind") == "web_app":
+            change = bool(h.get("change"))
+            return o.BuildPlan(
+                summary=SIM + (f"Make the requested change to the {name} app in one pull request." if change else
+                               f"Build {name} as a browser app in three pull requests: storage, logic, main screen."),
+                stack="web",
+                repo_name=name,
+                repo_description=SIM + f"{name}, built by ACOS coding agents",
+                testing_strategy=SIM + "node:test unit tests for the app's logic and markup; the platform's web "
+                                       "check runs in CI on every pull request.",
+                work_items=[o.WorkItem(title=t, description=SIM + d,
+                                       acceptance_criteria=[SIM + "Unit tests cover the new behaviour",
+                                                            SIM + "Works under the app's security policy"],
+                                       files_hint=hint)
+                            for t, d, hint in mock_web.plan_items(change)],
+            )
         items = [
             ("Add the core domain module", "The product's core logic as plain functions with unit tests."),
             ("Add input validation", "Validate and normalise user input before it reaches the core logic."),
@@ -245,6 +262,8 @@ class MockProvider:
         title = str(h.get("item_title") or f"Work item {n}")
         label = json.dumps(title)
         note = f" ({revision})" if revision else ""
+        if h.get("stack") == "web":
+            return mock_web.files(h, revision)
         if h.get("stack") == "node":
             return [
                 o.FileChange(path=f"src/item_{n:02d}.js", action="write",
@@ -384,4 +403,18 @@ class MockProvider:
             recommendation="build_app" if signups >= goal else "keep_promoting",
             next_actions=[SIM + "Post the remaining launch drafts", SIM + "Reply to every waitlist message"],
             copy_suggestions=[SIM + "Name the alert channels in the subheadline"],
+        )
+
+    # --- ship phase ---------------------------------------------------------------------------------
+
+    def _app_invite(self, h: dict) -> o.AppInvite:
+        name = str(h.get("product_name") or "the product")
+        return o.AppInvite(
+            summary=SIM + f"Invitation to the {name} waitlist drafted.",
+            subject=f"[Simulated] {name} is ready to try",
+            body=(SIM + f"Hi,\n\nYou joined the waitlist for {name}. The first version is ready, free while it is "
+                        "in early access: {link}\n\nIt runs in your browser and keeps what you enter on your device. "
+                        "It is early, so some things are still missing. Reply to this email and tell us what you "
+                        f"need most.\n\nThanks,\nThe {name} team"),
+            notes=SIM + "Send it on a weekday morning and reply to every answer yourself.",
         )

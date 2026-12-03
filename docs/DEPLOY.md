@@ -80,7 +80,7 @@ Render's own auto-deploy is turned off in the blueprint so that only commits tha
 2. In GitHub, open this repository → **Settings → Secrets and variables → Actions**:
    - **Secrets** tab → **New repository secret**: name `RENDER_DEPLOY_HOOK_URL`, value the deploy hook URL.
    - **Variables** tab → **New repository variable**: name `ACOS_URL`, value your service URL (for example
-     `https://acos-abcd.onrender.com`).
+     `https://acos-abcd.onrender.com`). The website's dashboard (step 7) also uses it as its default server.
 3. Push to `main` (or run the **Deploy** workflow by hand from the **Actions** tab). After CI passes, the Deploy
    workflow triggers Render and waits until `/api/v1/health` reports the new commit.
 
@@ -115,6 +115,10 @@ page when it is published, so after changing it, ask for a revision to republish
 On the free plan, the first signup after the service has slept waits while it starts (up to about a minute). The form
 shows "Joining…" until then; nothing is lost.
 
+**Shipping the app** needs nothing more. When the waitlist reaches its goal, click **Build the app** on the Launch tab.
+The engineers build it in `web/` of the product repository; after you approve it, ACOS publishes it under `app/` of
+the same site repository, at `<landing page>/app/`. It uses the same token permissions as the build and the launch.
+
 ## 6. Optional settings
 
 Set these in Render → the service → **Environment**, then redeploy:
@@ -132,6 +136,26 @@ Set these in Render → the service → **Environment**, then redeploy:
 working while you are away. An always-on service uses most of Render's monthly free instance hours, and GitHub pauses
 scheduled workflows in repositories with no activity for 60 days.
 
+## 7. The ACOS website on GitHub Pages
+
+This repository publishes its own website with GitHub Pages: the ACOS homepage at
+`https://<your-user>.github.io/<repository>/` and the dashboard at `.../app/`. For this repository that is
+<https://muhammadhaiderabbas.github.io/Autonomous-AI-Company-Platform/>.
+
+1. In GitHub, open this repository → **Settings → Pages**. Under **Build and deployment**, set **Source** to
+   **GitHub Actions**. (With "Deploy from a branch", GitHub publishes this repository's README instead of the
+   website.) Free accounts need the repository to be public for Pages.
+2. Make sure the `ACOS_URL` repository variable from step 3 is set. The dashboard on Pages connects to that server
+   by default; visitors can also enter another server's address on its sign-in page.
+3. Let the server accept the dashboard's origin: `CORS_ORIGINS` must include `https://<your-user>.github.io`. The
+   blueprint sets it for this repository; for a fork, change it in Render → the service → **Environment**.
+4. Open the **Actions** tab and run the **Pages** workflow (it also runs on every push to `main` that changes the
+   site or the dashboard). When it finishes, the run page links to the website.
+
+The dashboard on Pages keeps your session token in memory only, because apps published by ACOS share the
+`<your-user>.github.io` origin. Reloading the page signs you out; the dashboard served by the Render service itself
+works as before.
+
 ## Troubleshooting
 
 | Symptom | Fix |
@@ -144,6 +168,9 @@ scheduled workflows in repositories with no activity for 60 days.
 | CI never starts on agents' pull requests | Check that GitHub Actions is enabled for your account or organisation, and that you have Actions minutes left. |
 | A launch fails with "not allowed to manage GitHub Pages" | The GitHub token lacks the Pages permission. Create a new token with it and replace it in Integrations, then approve the retry. |
 | The waitlist form says it "could not reach the server" | The page was published with an address visitors cannot reach. Set `PUBLIC_URL` (step 5) and ask for a revision on the Launch tab to republish. |
+| The repository's Pages address shows the README instead of the website | Set **Settings → Pages → Source** to **GitHub Actions** (step 7) and run the Pages workflow. The workflow stops with this hint if the source is still a branch. |
+| The dashboard on Pages says it couldn't reach ACOS | The server is asleep (wait a minute and retry) or `CORS_ORIGINS` lacks `https://<your-user>.github.io` (step 7). |
+| An app build fails CI with "Web app check failed" | The engineer is told what the app's security policy would block and fixes it like any other failing test; if fixes run out, you are asked. |
 
 ## Other hosts
 

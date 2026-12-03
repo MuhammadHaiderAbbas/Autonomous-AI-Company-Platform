@@ -335,6 +335,8 @@ export interface PullRequest {
 export interface Build {
   id: string;
   product_id: string;
+  kind: "mvp" | "web_app";
+  brief: string;
   status: "planning" | "in_progress" | "completed" | "failed" | "cancelled";
   requested_repo_name: string | null;
   repo_owner: string | null;
@@ -352,6 +354,15 @@ export interface Build {
 }
 
 export type LaunchStatus = "planning" | "awaiting_approval" | "publishing" | "live" | "revising" | "cancelled";
+
+export type AppStatus = "none" | "building" | "awaiting_approval" | "publishing" | "live";
+
+export interface AppGate {
+  signups: number;
+  goal: number;
+  override: boolean;
+  started_at: string;
+}
 
 export interface LaunchChannel {
   channel: string;
@@ -420,6 +431,13 @@ export interface Launch {
   visits: number;
   signups: number;
   warnings: string[];
+  app_status: AppStatus;
+  app_build_id: string | null;
+  app_url: string | null;
+  app_gate: Partial<AppGate>;
+  app_published_at: string | null;
+  app_updated_at: string | null;
+  app_opens: number;
 }
 
 export interface LaunchMetrics {
@@ -431,8 +449,11 @@ export interface LaunchMetrics {
   messages: number;
   unanswered_messages: number;
   days_live: number;
-  by_day: { day: string; visits: number; signups: number }[];
+  by_day: { day: string; visits: number; signups: number; app_opens: number }[];
   by_source: { source: string; visits: number; signups: number; conversion_rate: number | null }[];
+  app_opens: number;
+  app_days_live: number;
+  app_sources: { source: string; opens: number }[];
 }
 
 export interface Signup {
@@ -449,7 +470,7 @@ export interface ContentDraft {
   id: string;
   launch_id: string;
   signup_id: string | null;
-  kind: "launch_post" | "support_reply";
+  kind: "launch_post" | "support_reply" | "app_invite";
   channel: string;
   target: string;
   title: string;

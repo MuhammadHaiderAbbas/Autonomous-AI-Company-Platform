@@ -1,0 +1,78 @@
+name: Pages
+
+# Publishes the ACOS homepage (site/) and the dashboard (frontend/, served at /app/) on GitHub Pages.
+# One-time setup: Settings → Pages → Build and deployment → Source: "GitHub Actions".
+# The dashboard connects to the server in the ACOS_URL repository variable; without it, visitors enter an address.
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - site/**
+      - frontend/**
+      - docs/screenshots/**
+      - .github/workflows/pages.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: Build the dashboard for /app/
+        working-directory: frontend
+        env:
+          VITE_BASE: /${{ github.event.repository.name }}/app/
+          VITE_HASH_ROUTER: "true"
+          VITE_PAGES: "true"
+          VITE_API_URL: ${{ vars.ACOS_URL }}
+        run: |
+          npm ci
+          npm run build
+      - name: Assemble the site
+        run: |
+          mkdir -p _site/screenshots
+          cp -R site/. _site/
+          cp -R frontend/dist _site/app
+          cp docs/screenshots/*.png _site/screenshots/
+          touch _site/.nojekyll
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: _site
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Check the Pages source
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if ! build_type=$(gh api "repos/${{ github.repository }}/pages" --jq .build_type 2>/dev/null); then
+            echo "::warning::Could not read the Pages settings. If the deploy fails, open Settings → Pages and choose Source: GitHub Actions."
+          elif [ "$build_type" = "legacy" ]; then
+            echo "::error::GitHub Pages is set to deploy from a branch, so it shows the README. Open Settings → Pages → Build and deployment, choose Source: GitHub Actions, then re-run this workflow."
+            exit 1
+          fi
+      - id: deployment
+        uses: actions/deploy-pages@v4

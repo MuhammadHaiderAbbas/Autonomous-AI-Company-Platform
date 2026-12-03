@@ -158,10 +158,13 @@ export default function Products() {
           action={<span className="text-xs text-slate-500">{when(p.created_at)}</span>}>
           <p className="mb-4 text-sm text-slate-400">{stripSim(p.tagline)}</p>
           {(() => {
-            const latest = builds.data?.find((b) => b.product_id === p.id);
+            const mine = builds.data?.filter((b) => b.product_id === p.id) ?? [];
+            const latest = mine.find((b) => b.kind !== "web_app");
+            const app = mine.find((b) => b.kind === "web_app" && b.status !== "cancelled");
             const showLatest = latest && latest.status !== "cancelled";
             return (
               <div className="mb-5 space-y-3">
+                {app && <BuildView companyId={id} build={app} />}
                 {showLatest && <BuildView companyId={id} build={latest} />}
                 {p.status === "ready_for_build" && !showLatest && <StartBuild companyId={id} product={p} />}
                 {latest?.status === "cancelled" && (

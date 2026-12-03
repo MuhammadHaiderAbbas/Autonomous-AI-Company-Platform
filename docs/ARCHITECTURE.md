@@ -1,4 +1,4 @@
-# ACOS architecture (v0.3.0)
+# ACOS architecture (v0.4.0)
 
 ## Components
 
@@ -16,6 +16,10 @@
                                       landing-page repositories and GitHub Pages
 
  Visitors ──► Landing page (GitHub Pages, static) ──► API public endpoints: waitlist signup, visit count
+          └─► Product app (GitHub Pages, /app/, static) ──► API public endpoint: anonymous app-open count
+                (data stays in the visitor's browser)
+
+ Owner ──► ACOS website (this repository's GitHub Pages: homepage + dashboard at /app/) ──► API (CORS_ORIGINS)
 ```
 
 In the single-service deployment (root `Dockerfile`) the API also serves the built dashboard (`STATIC_DIR`) and runs
@@ -35,8 +39,11 @@ the worker in-process (`RUN_WORKER_IN_API=true`).
 - **Build layer** (`backend/app/build`): a small GitHub REST client (repositories, Git Data API commits, pull
   requests, check runs, job logs, merges, Pages), the repository scaffold and CI templates, and validation of agents'
   change sets.
-- **Launch layer** (`backend/app/launch`): the landing-page template (`site.py`), the guards for the public
-  endpoints (`guard.py`: rate limits, source normalisation) and launch metrics (`metrics.py`).
+- **Launch layer** (`backend/app/launch`): the landing-page template (`site.py`), the published-app transform and
+  security policy (`app_site.py`), the guards for the public endpoints (`guard.py`: rate limits, source
+  normalisation) and launch metrics (`metrics.py`).
+- **Website** (`site/`, `.github/workflows/pages.yml`): the ACOS homepage and a build of the dashboard for GitHub
+  Pages (hash routes, server address chosen on the sign-in page, session token kept in memory).
 
 ## Data model
 
@@ -55,12 +62,13 @@ the worker in-process (`RUN_WORKER_IN_API=true`).
 | `model_usage` | One row per model call: tokens, cost, latency, success |
 | `audit_logs` | Append-only history of everything that happened |
 | `integrations` | Per-owner credentials (the GitHub token, AES-256-GCM encrypted, bound to the owner) |
-| `builds` | One build of a product: repository, stack, plan (work items and their status) |
+| `builds` | One build of a product: kind (`mvp` or `web_app`), repository, stack, plan (work items and their status), the owner's brief for an app change |
 | `pull_requests` | One row per work item's pull request: branch, head commit, CI status and log excerpt, review, fix attempts |
-| `launches` | One launch of a product: status, public site key, landing-page repository and URL, plan, copy, latest review, signup goal |
+| `launches` | One launch of a product: status, public site key, landing-page repository and URL, plan, copy, latest review, signup goal; the app's status, build, URL, published files and the signup gate recorded when its build started |
 | `waitlist_signups` | Email, optional message, source, the consent text shown and when it was given, reply status |
 | `page_views` | Anonymous daily visit counts per launch and source (no per-visit rows) |
-| `content_drafts` | Launch posts and support replies for the owner to edit and send: channel, text, tracked link, status, posted URL |
+| `app_opens` | Anonymous daily app-open counts per launch and source |
+| `content_drafts` | Launch posts, support replies and the app invitation for the owner to edit and send: channel, text, tracked link, status, posted URL |
 | `worker_heartbeats` | Worker liveness |
 
 ## Tenant isolation
@@ -213,6 +221,40 @@ The ratings themselves still come from a model, which is why the evidence rules 
 - **Simulation provider.** Returns deterministic, clearly labelled output so the whole platform can be run and
   tested for free.
 
+## Ship phase
+
+```
+owner: Build the app ─► build.plan ─► code.implement ─► CI ─► code.review ─► merge ─► … ─► build.complete
+ (signup goal, or override)   (web/ only; platform CI: app tests + check-web.mjs)               │
+                                                                                                 ▼
+          owner approval (ship_app) or auto_publish_app ─► app.publish ─► app.check ─┬─ first release ─► app.invite ─► idle
+                │ reject with a note ─► new app build with the note as its brief       └─ update ─────────────────► idle
+                └ reject without one ─► idle, nothing published
+```
+
+| Task | Agent | What happens |
+| --- | --- | --- |
+| `build.plan` (app) | CTO | Plans the app (or the owner's change) as work items, with the `web` stack rules and the repository's current files as context. Adds `docs/APP_PLAN.md`, the web CI workflow and `.github/acos/check-web.mjs`, and an app skeleton on the first app build. |
+| `code.implement`, `code.fix`, `code.review` | Engineer, CTO | As in the build phase. Change sets outside `web/` are rejected before they are pushed. |
+| `app.publish` | (no model) | Reads `web/` at the merged commit, keeps only publishable files (no tests, tooling, dotfiles or `package.json`), secures every HTML page, writes them under `app/` of the site repository with the re-rendered landing page in one commit, deletes any other file under `app/` (such as files the app no longer has), and requests a Pages build. |
+| `app.check` | (no model) | Waits for the Pages build of that commit, like `site.check`. Then the app is live, the product is `shipped` and the decision is recorded. |
+| `app.invite` | Growth director | Drafts one email to the waitlist with a tracked link (`?utm_source=waitlist`). The model sees the product, its work items and the number of signups, never addresses; the platform inserts the link. |
+
+- **The gate.** The first app build needs signups at or above the owner's goal, or an explicit override that is
+  recorded with the counts at the time (`launches.app_gate`, audit log). Later builds need the owner's description of
+  the change.
+- **The published app's policy.** Every published HTML page starts with platform-written markup, before anything the
+  app wrote: a `Content-Security-Policy` meta tag (`default-src 'self'; script-src 'self'; connect-src 'self'
+  <app-open endpoint>; object-src 'none'; frame-src 'none'; form-action 'self'; base-uri 'none'`…), `referrer:
+  no-referrer` and the counter script. Policies can only tighten, so nothing later in the page can loosen it. The CI
+  check mirrors the policy, so violations are fixed during the build instead of breaking in visitors' browsers.
+- **The counter** (`acos-app.js`, written by the platform and overwriting any file of that name) posts the source
+  and path to `/api/v1/public/sites/{site_key}/app-open`, skipping browsers that send Do Not Track or Global Privacy
+  Control. The endpoint answers 404 until the app has been published; it keeps counting after the waitlist closes.
+- **Shared origin.** Apps and landing pages for one GitHub account share `<user>.github.io`, as does the ACOS
+  website's dashboard. That is why apps cannot reach any server but the counter, and why the dashboard on Pages keeps
+  its token in memory instead of `localStorage`.
+
 ## Threat model
 
 | Threat | Mitigation |
@@ -232,17 +274,22 @@ The ratings themselves still come from a model, which is why the evidence rules 
 | Spam or abuse through the public waitlist endpoints | Unguessable site keys, per-visitor and per-page rate limits, an 8 KB body cap, a honeypot field, server-side validation, and RLS limiting each request to one launch |
 | An agent (or prompt injection in a waitlist message) injects script into the landing page or leaks signups | Copy is escaped into a fixed template with a strict CSP; waitlist messages reach the model as delimited untrusted data without email addresses; drafts are never sent automatically |
 | Visitors are tracked without consent | No cookies or per-visit records; visits are aggregate counters; GPC and Do Not Track are honoured; signups record the exact consent text shown |
+| Agent-written app code (or prompt injection in it) exfiltrates what users type, loads remote code, or attacks other pages on the shared `github.io` origin | Platform-written CSP before the app's markup (own files only; no network except the counter; no inline script, frames, plugins or `<base>`); CI check, CTO review and owner approval before publishing; the dashboard on that origin keeps no token in storage |
+| An app build quietly changes the product's server code or CI | Writes outside `web/` are rejected; `.github/` stays platform-only |
 
-## Known limitations in v0.3
+## Known limitations in v0.4
 
 - **Audit-log immutability depends on the table owner.** The app role owns the tables (it runs migrations), and a
   table owner can drop triggers. For stronger guarantees, run migrations as a separate owner role and give the app
   role only DML rights.
 - **Research uses public developer communities only.** These signals are indirect: willingness to pay is never
   verified. Treat selected opportunities as hypotheses.
-- **Products are built but not deployed.** The build ends with merged, tested code in the product's repository, and
-  the launch phase measures demand with a landing page. Deploying the app itself (with approval, once the waitlist
-  reaches its goal) is the next phase.
+- **Shipped apps are static browser apps.** They keep data in each visitor's browser (localStorage or IndexedDB)
+  with export and import; there are no accounts, sync or server-side features. Products that need a server are a
+  later step.
+- **The published policy is a meta tag.** GitHub Pages cannot send custom headers, so the CSP is delivered in the
+  page. It covers scripts, connections, frames and forms, but not directives that only work as headers (such as
+  `frame-ancestors`), so an app page could be framed by another site.
 - **Rate limits are per process.** The public endpoints' limits live in memory, which suits the single-service
   deployment. Several API instances would each apply their own limits.
 - **Launch posts are drafts.** ACOS never posts to social networks or sends email; the owner does, and marks each
@@ -251,16 +298,19 @@ The ratings themselves still come from a model, which is why the evidence rules 
   per visitor.
 - **GitHub Pages was tested against the fake GitHub.** The Pages endpoints follow GitHub's documented REST API. Run a
   first launch on a test product to confirm the token's Pages permission; GitHub Pages on a free account requires
-  the site repository to be public.
+  the site repository to be public. The app check (`check-web.mjs`) ran in the fake CI with real Node.js; it has not
+  yet run in GitHub Actions itself.
 - **One pull request at a time.** Work items are implemented in order; there is no parallel work within a company.
-- **Two stacks.** Generated repositories use Python with pytest or Node with `node --test`.
+- **Three stacks.** Generated repositories use Python with pytest or Node with `node --test`; apps use plain
+  browser JavaScript with `node --test`.
 - **The GitHub integration was tested against an in-memory fake** that mirrors the documented REST API, plus unit
   tests. Run a first build on a test product to confirm your token's permissions.
 - **Free hosting sleeps.** On Render's free plan the service, and with it the agents, sleeps after about 15 minutes
   without traffic (see `docs/DEPLOY.md` for the optional keep-awake workflow).
 - **No revenue tracking.** No payment integrations, so revenue is always zero.
 - **Live updates.** The event stream polls the audit log every 1.5 s rather than using `LISTEN/NOTIFY`.
-- **Sessions.** JWTs live in `localStorage`. A stricter deployment would use httpOnly cookies with CSRF protection.
+- **Sessions.** The dashboard served by ACOS keeps its JWT in `localStorage`; the one on GitHub Pages keeps it in
+  memory. A stricter deployment would use httpOnly cookies with CSRF protection.
 
 ## Differences from the original blueprint, and why
 
@@ -269,6 +319,6 @@ The ratings themselves still come from a model, which is why the evidence rules 
 | Redis + Celery task queue | PostgreSQL queue (`SKIP LOCKED`) | One less service to host and pay for on a £0–100 budget; transactions cover task results and follow-ups atomically |
 | LangGraph agent graphs | Explicit handlers and a fixed pipeline | Easier to audit and test; limits and evidence rules are enforced in plain code. Graph-style flows can be added once agents build products |
 | pgvector memory | Not yet | Not needed yet; planned with per-company memory |
-| Agents build and launch products | Build via pull requests and CI; launch with a landing page and waitlist first | All code runs in GitHub Actions rather than on the platform, so no sandbox is needed on a free host. A static landing page on GitHub Pages costs nothing and measures real demand before anything is hosted |
+| Agents build and launch products | Build via pull requests and CI; launch with a landing page and waitlist first; then ship a browser app on GitHub Pages | All code runs in GitHub Actions rather than on the platform, so no sandbox is needed on a free host. A static landing page on GitHub Pages costs nothing and measures real demand before anything is hosted, and a static app costs nothing to run either |
 | Marketing and support agents act on external channels | Agents draft; the owner posts and sends | No paid APIs or account credentials for social networks are needed, and nothing goes out under the owner's name without them |
 | Revenue dashboards | Spend only; revenue shown as £0 | The platform reports real figures only, and there are no payment integrations yet |

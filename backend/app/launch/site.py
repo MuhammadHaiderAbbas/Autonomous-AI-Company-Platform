@@ -68,8 +68,11 @@ def _head(title: str, description: str, api_base: str) -> str:
 </head>"""
 
 
+APP_LINK = "app/?utm_source=landing"
+
+
 def render_index(copy: dict[str, Any], *, product_name: str, company_name: str, contact_email: str, api_base: str,
-                 site_key: str) -> str:
+                 site_key: str, app_live: bool = False) -> str:
     simulated = SIM_MARK in str(copy)
     banner = ('<div class="banner">This page was generated in ACOS simulation mode, without a real AI model.</div>'
               if simulated else "")
@@ -79,19 +82,29 @@ def render_index(copy: dict[str, Any], *, product_name: str, company_name: str, 
     faq = "".join(f"<details><summary>{_e(item.get('question'))}</summary><p>{_e(item.get('answer'))}</p></details>"
                   for item in copy.get("faq", []))
     message_prompt = copy.get("message_prompt") or "Anything you would like us to know?"
+    cta = _e(copy.get("cta_label") or "Join the waitlist")
+    if app_live:  # the app is out: opening it comes first, the list becomes a way to hear about updates
+        top_cta = f'<a class="top-cta" href="{APP_LINK}">Open the app</a>'
+        hero_cta = (f'<div class="actions"><a class="button" href="{APP_LINK}">Open the app</a>'
+                    f'<a class="secondary" href="#join">{cta}</a></div>'
+                    '<p class="app-note">Free while in early access. The app runs in your browser and keeps what '
+                    'you enter on your device.</p>')
+    else:
+        top_cta = f'<a class="top-cta" href="#join">{cta}</a>'
+        hero_cta = f'<a class="button" href="#join">{cta}</a>'
     return f"""{_head(copy.get("page_title") or product_name, copy.get("meta_description", ""), api_base)}
 <body>
 {banner}
 <header class="wrap top">
   <span class="brand">{_e(product_name)}</span>
-  <a class="top-cta" href="#join">{_e(copy.get("cta_label") or "Join the waitlist")}</a>
+  {top_cta}
 </header>
 <main>
   <section class="wrap hero">
     <p class="eyebrow">Early access</p>
     <h1>{_e(copy.get("headline"))}</h1>
     <p class="lede">{_e(copy.get("subheadline"))}</p>
-    <a class="button" href="#join">{_e(copy.get("cta_label") or "Join the waitlist")}</a>
+    {hero_cta}
   </section>
   <section class="wrap problem" aria-labelledby="problem-title">
     <h2 id="problem-title">The problem</h2>
@@ -146,8 +159,16 @@ def render_index(copy: dict[str, Any], *, product_name: str, company_name: str, 
 """
 
 
-def render_privacy(*, product_name: str, company_name: str, contact_email: str, api_base: str) -> str:
+def render_privacy(*, product_name: str, company_name: str, contact_email: str, api_base: str,
+                   app_live: bool = False) -> str:
     contact = f'<a href="mailto:{_e(contact_email)}">{_e(contact_email)}</a>'
+    app_section = f"""
+  <h2>The {_e(product_name)} app</h2>
+  <p>The app runs in your browser. What you enter is kept in your browser's storage on your device; we do not
+     receive it. The app's security policy stops it from making requests to any server, with one exception: each
+     time the app is opened it adds one to an anonymous daily count per traffic source, which identifies no one
+     (browsers that send Do Not Track or Global Privacy Control are not counted). Clearing your browser's data for
+     this site deletes what the app stored.</p>""" if app_live else ""
     return f"""{_head(f"Privacy notice · {product_name}", f"How {product_name} handles waitlist data.", api_base)}
 <body>
 <header class="wrap top"><a class="brand" href="./">{_e(product_name)}</a></header>
@@ -170,6 +191,7 @@ def render_privacy(*, product_name: str, company_name: str, contact_email: str, 
      per traffic source; nothing that identifies you is stored with them, and browsers that send Do Not Track or
      Global Privacy Control are not counted. The page is hosted by GitHub Pages, which may process technical data
      such as your IP address to deliver it.</p>
+{app_section}
   <h2>Sharing</h2>
   <p>We do not sell or share your information. It is stored in the operator's own workspace.</p>
   <h2>Your rights</h2>
@@ -224,6 +246,9 @@ h3 { font-size: 17px; margin: 0 0 4px; }
 .button, button { display: inline-block; background: var(--accent); color: var(--on-accent); border: 0;
   border-radius: 10px; padding: 12px 20px; font: inherit; font-weight: 600; text-decoration: none; cursor: pointer; }
 button:disabled { opacity: .6; cursor: progress; }
+.actions { display: flex; flex-wrap: wrap; gap: 12px 20px; align-items: center; }
+.secondary { font-weight: 600; text-decoration: none; padding: 12px 4px; }
+.app-note { color: var(--muted); font-size: 15px; margin: 14px 0 0; }
 main > .wrap + .wrap { margin-top: 56px; }  /* beats .wrap's margin: 0 auto */
 .problem p { font-size: 18px; }
 .benefits { list-style: none; padding: 0; margin: 0; display: grid; gap: 14px;
@@ -349,19 +374,21 @@ SITE_JS = """(function () {
 
 
 def render_site(copy: dict[str, Any], *, product_name: str, company_name: str, contact_email: str, api_base: str,
-                site_key: str, site_url: str | None = None) -> dict[str, str]:
-    """All files of the landing-page repository, by path."""
+                site_key: str, site_url: str | None = None, app_live: bool = False) -> dict[str, str]:
+    """All files of the landing page, by path (the app, when there is one, lives under app/ and is separate)."""
     light, dark = ACCENTS.get(str(copy.get("accent")), ACCENTS["indigo"])
     common = {"product_name": product_name, "company_name": company_name, "contact_email": contact_email,
               "api_base": api_base}
     where = f" at {site_url}" if site_url else ""
     return {
-        "index.html": render_index(copy, site_key=site_key, **common),
-        "privacy.html": render_privacy(**common),
+        "index.html": render_index(copy, site_key=site_key, app_live=app_live, **common),
+        "privacy.html": render_privacy(app_live=app_live, **common),
         "style.css": STYLE_CSS.replace("ACCENT_LIGHT", light).replace("ACCENT_DARK", dark),
         "site.js": SITE_JS,
         ".nojekyll": "",
         "README.md": (f"# {product_name}: landing page\n\nPublished with GitHub Pages{where}. This repository is "
                       "generated by ACOS: changes made here are overwritten the next time ACOS publishes the page. "
-                      "Waitlist signups go to the owner's ACOS workspace, not to this repository.\n"),
+                      "Waitlist signups go to the owner's ACOS workspace, not to this repository."
+                      + (" The app under app/ is built in the product's own repository (web/) and published here "
+                         "by ACOS." if app_live else "") + "\n"),
     }

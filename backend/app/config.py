@@ -100,6 +100,7 @@ class Settings(BaseSettings):
             "max_tasks_per_build": 80,
             "auto_merge": False,
             "auto_publish_site": False,
+            "auto_publish_app": False,
         }
     )
 

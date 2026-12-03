@@ -6,7 +6,8 @@ Used by the tests (through ``httpx.ASGITransport``) and for local demos without 
 
 Repositories, blobs, trees, commits, refs and pull requests are kept in memory. CI is simulated per commit:
 the first status poll reports "in_progress"; the next one reports the result of really running the repository's
-tests (``pytest`` for Python repositories) on the commit's files. ``state.fail_runs`` forces the next N pull
+tests (``pytest`` for Python repositories, ``node --test`` for Node ones, and for a browser app under web/ the
+platform's web check plus the app's own tests) on the commit's files. ``state.fail_runs`` forces the next N pull
 request CI runs to fail, to exercise the fix loop.
 
 GitHub Pages is simulated too: enabling Pages publishes the branch, the first build-status poll for a new commit
@@ -101,15 +102,26 @@ def _run_ci(files: dict[str, bytes]) -> tuple[str, str]:
             target = work / path
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_bytes(data)
+        node = shutil.which("node")
+        steps: list[tuple[list[str], Path]] = []
         if "requirements.txt" in files:
-            cmd = [sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider"]
-        elif "package.json" in files and shutil.which("node"):
-            cmd = ["node", "--test"]
-        else:
+            steps.append(([sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider"], work))
+        elif "package.json" in files and node:
+            steps.append(([node, "--test"], work))
+        if "web/package.json" in files and node:  # the app's workflow (web.yml)
+            if ".github/acos/check-web.mjs" in files:
+                steps.append(([node, ".github/acos/check-web.mjs", "web"], work))
+            steps.append(([node, "--test"], work / "web"))
+        if not steps:
             return "success", "no tests configured"
-        proc = subprocess.run(cmd, cwd=work, capture_output=True, text=True, timeout=120,
-                              env={"PATH": "/usr/bin:/bin", "HOME": str(work)})
-        return ("success" if proc.returncode == 0 else "failure"), (proc.stdout + proc.stderr)[-6000:]
+        log = ""
+        for cmd, cwd in steps:
+            proc = subprocess.run(cmd, cwd=cwd, capture_output=True, text=True, timeout=120,
+                                  env={"PATH": "/usr/bin:/bin", "HOME": str(work)})
+            log += f"$ {' '.join(cmd[-3:])}\n{proc.stdout}{proc.stderr}"
+            if proc.returncode != 0:
+                return "failure", log[-6000:]
+        return "success", log[-6000:]
     finally:
         shutil.rmtree(work, ignore_errors=True)
 
@@ -419,11 +431,17 @@ def create_app(state: State | None = None) -> FastAPI:
         if repo is None or repo.pages is None:
             return PlainTextResponse("404: no Pages site here", status_code=404)
         files = state.files(repo.refs[repo.pages["branch"]])
-        data = files.get(path or "index.html")
+        if not path or path.endswith("/"):
+            path += "index.html"
+        elif path not in files and f"{path}/index.html" in files:  # GitHub Pages redirects a folder to its slash
+            return Response(status_code=301, headers={"Location": f"/pages-site/{owner}/{name}/{path}/"})
+        data = files.get(path)
         if data is None:
             return PlainTextResponse("404: not found", status_code=404)
-        types = {".html": "text/html; charset=utf-8", ".css": "text/css", ".js": "text/javascript"}
-        kind = next((t for ext, t in types.items() if (path or "index.html").endswith(ext)), "text/plain")
+        types = {".html": "text/html; charset=utf-8", ".css": "text/css", ".js": "text/javascript",
+                 ".mjs": "text/javascript", ".json": "application/json", ".svg": "image/svg+xml",
+                 ".webmanifest": "application/manifest+json"}
+        kind = next((t for ext, t in types.items() if path.endswith(ext)), "text/plain")
         return Response(data, media_type=kind)
 
     @app.get("/repos/{owner}/{name}/actions/jobs/{job_id}/logs")

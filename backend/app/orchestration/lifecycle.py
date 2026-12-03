@@ -191,6 +191,11 @@ async def resolve_approval(
 
         await resolve_publish(session, approval, company, user_id, approve, note)
         _resume(company)
+    elif approval.action_type == "ship_app":
+        from app.orchestration.ship import resolve_ship
+
+        await resolve_ship(session, approval, company, user_id, approve, note)
+        _resume(company)
     elif approval.action_type == "merge_pull_request":
         pr = await _build_pr(session, payload)
         if approve:
@@ -276,13 +281,20 @@ async def cancel_build(session: AsyncSession, company: Company, user_id: uuid.UU
                 approval.task_id and (await session.get(Task, approval.task_id)).cycle_id == build.cycle_id):
             approval.status, approval.resolved_by, approval.resolved_at = "rejected", user_id, datetime.now(UTC)
             approval.resolution_note = "Build cancelled"
-    product = await session.get(Product, build.product_id)
-    if product is not None and product.status == "building":
-        product.status = "ready_for_build"
-    company.status, company.pause_reason, company.stage, company.current_cycle_id = "idle", None, "build_ready", None
+    company.status, company.pause_reason, company.current_cycle_id = "idle", None, None
+    if build.kind == "web_app":
+        from app.orchestration.ship import app_build_cancelled
+
+        await app_build_cancelled(session, company, build)
+    else:
+        product = await session.get(Product, build.product_id)
+        if product is not None and product.status == "building":
+            product.status = "ready_for_build"
+        company.stage = "build_ready"
     audit(session, action="build.cancelled", company_id=company.id, actor_type="user", actor_id=user_id,
           actor_name="Owner", resource_type="build", resource_id=build.id,
-          summary=f"Cancelled the build{f' of {build.repo_full_name}' if build.repo_full_name else ''}. "
+          summary=f"Cancelled the {'app ' if build.kind == 'web_app' else ''}build"
+                  f"{f' of {build.repo_full_name}' if build.repo_full_name else ''}. "
                   "The repository and any open pull requests are left on GitHub.")
     return build
 

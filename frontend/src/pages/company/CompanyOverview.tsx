@@ -1,5 +1,5 @@
 import { Link } from "react-router";
-import { Check, Pause, Play, Rocket, RotateCcw } from "lucide-react";
+import { AppWindow, Check, Pause, Play, Rocket, RotateCcw } from "lucide-react";
 import { api } from "../../lib/api";
 import { useAction, useCompanyApprovals, useCompanyOverview } from "../../lib/queries";
 import { compact, humanize, isSimulated, money, stripSim } from "../../lib/format";
@@ -10,8 +10,12 @@ import ActivityFeed from "../../components/ActivityFeed";
 import DecisionCard from "../../components/DecisionCard";
 import ApprovalCard from "../../components/ApprovalCard";
 
-const STAGES = ["founding", "planning", "research", "product_definition", "build_ready", "building", "built", "launching", "launched"];
-const LATER = ["build_ready", "built", "launching", "launched"];
+const STAGES = [
+  "founding", "planning", "research", "product_definition", "build_ready", "building", "built", "launching", "launched",
+  "shipping", "shipped",
+];
+const LATER = ["build_ready", "built", "launching", "launched", "shipping", "shipped"];
+const NEXT_STEP: Record<string, string> = { built: "Launch it", launched: "Ship the app", shipped: "See the app" };
 
 function StageStepper({ stage }: { stage: string }) {
   const current = Math.max(0, STAGES.indexOf(stage));
@@ -60,10 +64,10 @@ export default function CompanyOverview() {
             {c.description && <p className="mt-1 text-sm text-slate-500">{c.description}</p>}
           </div>
           <div className="flex gap-2">
-            {c.status === "idle" && c.stage === "built" && (
+            {c.status === "idle" && NEXT_STEP[c.stage] && (
               <Link to={`/companies/${c.id}/launch`}
                 className="inline-flex items-center gap-2 rounded-lg bg-slate-800 px-3 py-1.5 text-sm font-medium text-slate-100 ring-1 ring-inset ring-slate-700 hover:bg-slate-700">
-                <Rocket className="size-4" /> Launch it
+                {c.stage === "built" ? <Rocket className="size-4" /> : <AppWindow className="size-4" />} {NEXT_STEP[c.stage]}
               </Link>
             )}
             {c.status === "idle" && (

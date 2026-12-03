@@ -1,6 +1,6 @@
 [project]
 name = "acos-backend"
-version = "0.3.0"
+version = "0.4.0"
 description = "ACOS - Autonomous Company Operating System (backend API and worker)"
 requires-python = ">=3.12"
 dependencies = [

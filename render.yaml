@@ -22,6 +22,9 @@ services:
         generateValue: true
       - key: ALLOW_REGISTRATION
         value: "false"
+      # Lets the dashboard on this repository's GitHub Pages site (/app/) reach this service. Change it in a fork.
+      - key: CORS_ORIGINS
+        value: https://muhammadhaiderabbas.github.io
       # Poll the database rarely when there is no work, so Neon can scale to zero.
       - key: WORKER_IDLE_POLL_SECONDS
         value: "600"

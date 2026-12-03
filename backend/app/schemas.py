@@ -58,6 +58,7 @@ class CompanySettingsIn(BaseModel):
     max_tasks_per_build: int | None = Field(default=None, ge=10, le=500)
     auto_merge: bool | None = None
     auto_publish_site: bool | None = None
+    auto_publish_app: bool | None = None
 
     def as_dict(self) -> dict[str, Any]:
         return self.model_dump(exclude_none=True)
@@ -374,6 +375,8 @@ class BuildOut(ORM):
     repo_url: str | None
     default_branch: str | None
     stack: str | None
+    kind: str
+    brief: str
     summary: str
     plan: list[dict[str, Any]]
     created_at: datetime
@@ -401,6 +404,14 @@ class RevisionRequest(BaseModel):
     note: str = Field(min_length=3, max_length=2000)
 
 
+class AppBuildRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    # Build before the waitlist reaches its signup goal.
+    override: bool = False
+    # For an app that is already live: what should change.
+    brief: str = Field(default="", max_length=2000)
+
+
 class LaunchOut(ORM):
     id: uuid.UUID
     product_id: uuid.UUID
@@ -422,8 +433,15 @@ class LaunchOut(ORM):
     updated_at: datetime
     published_at: datetime | None
     closed_at: datetime | None
+    app_status: str
+    app_build_id: uuid.UUID | None
+    app_url: str | None
+    app_gate: dict[str, Any]
+    app_published_at: datetime | None
+    app_updated_at: datetime | None
     visits: int = 0
     signups: int = 0
+    app_opens: int = 0
     warnings: list[str] = []
 
 

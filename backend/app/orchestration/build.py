@@ -24,7 +24,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.ai.schema_utils import OutputValidationError
 from app.audit import audit
-from app.build import templates
+from app.build import templates, web
 from app.build.github import FileWrite, GitHub, GitHubError
 from app.build.repo import ChangeRejected, branch_name, render_context, repo_context, repo_name, validate_changes
 from app.config import get_settings
@@ -105,12 +105,23 @@ def _item_brief(build: Build, index: int) -> str:
 
 
 def _stack_rules(stack: str) -> str:
+    if stack == "web":
+        return web.RULES
     if stack == "python":
         return ("Stack: Python 3.12. CI runs `pip install -r requirements.txt` then `python -m pytest -q` "
                 "(pytest.ini puts the repository root on the import path). Put tests in tests/test_*.py and add "
                 "every dependency to requirements.txt.")
     return ("Stack: Node.js 22 (ES modules). CI runs `npm install` then `npm test` (`node --test`). Put tests in "
             "test/*.test.js and add every dependency to package.json.")
+
+
+def _check_scope(build: Build, writes: list[FileWrite]) -> None:
+    """An app build changes the browser app only: everything it writes is under web/."""
+    if build.kind != "web_app":
+        return
+    outside = [w.path for w in writes if not w.path.startswith(web.WEB_DIR)]
+    if outside:
+        raise OutputValidationError(f"The app build may only change files under web/ (not {', '.join(outside[:3])}).")
 
 
 async def _active(session: AsyncSession, ctx: TaskContext) -> Build:
@@ -172,24 +183,46 @@ async def build_plan(ctx: TaskContext) -> Finalizer:
         product = await session.get(Product, build.product_id)
         token = await github_token(session, ctx.company)
     settings = ctx.settings
+    app_build = build.kind == "web_app"
 
     if not build.plan:  # a retried task reuses the plan it already made
+        if app_build:
+            async with GitHub(token) as gh:
+                head = await gh.branch_sha(build.repo_full_name, build.default_branch)
+                context = await repo_context(gh, build.repo_full_name, head) if head else None
+            change = (f"\nThe app is live. The owner asked for this change:\n{build.brief}\n" if build.brief else "")
+            prompt = (
+                f"Product: {product.name} — {product.tagline}\nSpecification:\n{templates.product_doc(product)}\n"
+                f"{change}\n{render_context(context) if context else ''}\n\n{web.RULES}\n\nTask: plan "
+                f"{'this change to the browser app' if build.brief else 'the browser app version of this product'} "
+                f"as at most {settings['max_build_items']} small pull requests, in order, with every file under "
+                "web/. The app runs entirely in the visitor's browser: build the part of the MVP scope that works "
+                "without a server or accounts, reuse the core logic of the existing code where it helps (ported to "
+                "browser JavaScript), and leave out what needs a server. Each item must be testable with node --test "
+                "in CI. Set stack to 'web'. The first item should make the main screen usable."
+            )
+        else:
+            prompt = (
+                f"Product: {product.name} — {product.tagline}\nSpecification:\n{templates.product_doc(product)}\n"
+                f"Architecture:\n{templates.architecture_doc(product)}\n"
+                f"\nTask: plan the MVP build as at most {settings['max_build_items']} small pull requests, in order. "
+                "Each work item must be independently testable with automated tests that run in CI with no network "
+                "services or secrets (use in-memory or SQLite storage and fakes). Choose 'python' or 'node'. The "
+                "first item should create the minimal runnable skeleton."
+            )
         plan = await ctx.ask(
-            "build.plan",
-            f"Product: {product.name} — {product.tagline}\nSpecification:\n{templates.product_doc(product)}\n"
-            f"Architecture:\n{templates.architecture_doc(product)}\n"
-            f"\nTask: plan the MVP build as at most {settings['max_build_items']} small pull requests, in order. "
-            "Each work item must be independently testable with automated tests that run in CI with no network "
-            "services or secrets (use in-memory or SQLite storage and fakes). Choose 'python' or 'node'. The "
-            "first item should create the minimal runnable skeleton.",
-            o.BuildPlan, effort="high", max_tokens=12000, hints={"product_name": product.name},
+            "build.plan", prompt, o.BuildPlan, effort="high", max_tokens=12000,
+            hints={"product_name": product.name, "kind": build.kind, "change": bool(build.brief)},
         )
+        if not app_build and plan.stack == "web":
+            raise OutputValidationError("The MVP build's stack must be 'python' or 'node'.")
         items = [{**item.model_dump(), "status": "pending"} for item in plan.work_items][: settings["max_build_items"]]
         if not items:
             raise OutputValidationError("The build plan has no work items.")
         async with ctx.session() as session:
             record = await session.get(Build, build.id, with_for_update=True)
-            record.plan, record.stack, record.summary = items, plan.stack, plan.summary
+            record.plan, record.summary = items, plan.summary
+            record.stack = "web" if app_build else plan.stack
             record.requested_repo_name = record.requested_repo_name or repo_name(plan.repo_name)
             await session.commit()
             build = record
@@ -226,11 +259,19 @@ async def build_plan(ctx: TaskContext) -> Finalizer:
             head = await gh.branch_sha(build.repo_full_name, build.default_branch)
             if head is None:
                 raise GitHubError("The new repository has no initial commit yet", retryable=True)
-            files = templates.scaffold(build.stack, product=product, branch=build.default_branch, items=build.plan,
-                                       testing_strategy=testing, simulated=simulated)
+            if app_build:
+                existing = {e["path"] for e in await gh.tree(build.repo_full_name, head)}
+                files = web.scaffold(product=product, branch=build.default_branch, items=build.plan,
+                                     testing_strategy=testing, brief=build.brief, existing=existing,
+                                     simulated=simulated)
+                message = "Add the app build plan and its CI (ACOS)"
+            else:
+                files = templates.scaffold(build.stack, product=product, branch=build.default_branch, items=build.plan,
+                                           testing_strategy=testing, simulated=simulated)
+                message = "Set up the repository, CI and build plan (ACOS)"
             sha = await gh.commit_files(build.repo_full_name, branch=build.default_branch, base_sha=head,
                                         files=[FileWrite(p, c) for p, c in files.items()],
-                                        message="Set up the repository, CI and build plan (ACOS)", create_branch=False)
+                                        message=message, create_branch=False)
             async with ctx.session() as session:
                 record = await session.get(Build, build.id, with_for_update=True)
                 record.scaffold_sha = sha
@@ -247,7 +288,8 @@ async def build_plan(ctx: TaskContext) -> Finalizer:
                                          f"{record.repo_full_name}", "plan": [i["title"] for i in record.plan]})
         await _next(session, ctx, company, record, "code.implement", f"Implement: {record.plan[0]['title']}",
                     item_index=0)
-        return {"summary": f"Planned {len(record.plan)} pull requests for {product.name} in {record.repo_full_name}.",
+        what = f"the {product.name} app" if app_build else product.name
+        return {"summary": f"Planned {len(record.plan)} pull requests for {what} in {record.repo_full_name}.",
                 "repo": record.repo_full_name, "stack": record.stack}
 
     return finalize
@@ -275,12 +317,13 @@ async def code_implement(ctx: TaskContext) -> Finalizer:
         "contents for every file you create or change, including tests for the acceptance criteria. Files under "
         ".github/ are managed by the platform and cannot be changed. Do not modify unrelated files.",
         o.ChangeSet, effort="high", max_tokens=32000,
-        hints={"item_index": index, "item_title": item["title"], "stack": build.stack},
+        hints={"item_index": index, "item_title": item["title"], "stack": build.stack, "product_name": product.name},
     )
     try:
         writes = validate_changes(changes.files)
     except ChangeRejected as exc:
         raise OutputValidationError(str(exc)) from exc
+    _check_scope(build, writes)
 
     branch = branch_name(index, item["title"])
     body = (f"{changes.pr_body}\n\n**Tests:** {changes.test_notes}\n\n---\nWork item {index + 1} of "
@@ -402,12 +445,14 @@ async def code_fix(ctx: TaskContext) -> Finalizer:
         "Return complete contents for every file you change.",
         o.ChangeSet, effort="high", max_tokens=32000,
         hints={"item_index": pr.item_index, "item_title": build.plan[pr.item_index]["title"], "reason": reason,
+               "product_name": product.name,
                "stack": build.stack},
     )
     try:
         writes = validate_changes(changes.files)
     except ChangeRejected as exc:
         raise OutputValidationError(str(exc)) from exc
+    _check_scope(build, writes)
     async with GitHub(token) as gh:
         new_head = await gh.commit_files(full, branch=pr.branch, base_sha=head, files=writes,
                                          message=changes.commit_message[:1000], create_branch=False)
@@ -549,6 +594,16 @@ async def build_complete(ctx: TaskContext) -> Finalizer:
             .order_by(PullRequest.item_index)
         )).scalars().all()
         record.status, record.completed_at = "completed", now()
+        if record.kind == "web_app":
+            from app.orchestration.ship import app_build_complete
+
+            next_step = await app_build_complete(session, ctx, company, record, product, len(prs))
+            audit(session, action="build.completed", company_id=company.id, actor_type="agent",
+                  actor_id=ctx.agent.id, actor_name=ctx.agent.name, resource_type="build", resource_id=record.id,
+                  summary=f"App build complete: {product.name} ({len(prs)} pull requests merged into "
+                          f"{record.repo_full_name}). {next_step}")
+            return {"summary": f"App build complete: {len(prs)} pull requests merged. {next_step}",
+                    "repo": record.repo_url}
         product.status = "built"
         company.stage, company.status, company.pause_reason, company.current_cycle_id = "built", "idle", None, None
         lines = "\n".join(f"- #{p.number} {p.title}" for p in prs)

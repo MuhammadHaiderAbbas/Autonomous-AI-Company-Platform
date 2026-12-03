@@ -193,7 +193,8 @@ class WorkItem(BaseModel):
 
 class BuildPlan(BaseModel):
     summary: str
-    stack: Literal["python", "node"] = Field(description="python: pytest; node: node --test")
+    stack: Literal["python", "node", "web"] = Field(
+        description="python: pytest; node: node --test; web: a static browser app under web/ (ES modules, node --test)")
     repo_name: str = Field(description="Short repository name: letters, digits, '-', '_' or '.'")
     repo_description: str
     testing_strategy: str
@@ -311,3 +312,11 @@ class LaunchReview(BaseModel):
     recommendation: Literal["keep_promoting", "revise_page", "build_app", "stop"]
     next_actions: list[str]
     copy_suggestions: list[str]
+
+
+class AppInvite(BaseModel):
+    summary: str
+    subject: str = Field(description="The email subject line")
+    body: str = Field(description="The invitation email to waitlist members. Put {link} where the app link goes. "
+                                  "Plain text; honest about what works today and that it is early access.")
+    notes: str = Field(description="Advice for the owner on sending it (BCC, timing, follow-up)")

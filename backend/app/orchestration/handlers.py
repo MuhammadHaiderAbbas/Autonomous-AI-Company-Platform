@@ -40,6 +40,7 @@ from app.orchestration.engine import (
 )
 from app.orchestration.launch import launch_kinds as _launch_kinds
 from app.orchestration.scoring import qualify, weighted_score
+from app.orchestration.ship import ship_kinds as _ship_kinds
 from app.research.sources import ResearchError
 
 MAX_QUERIES = 8
@@ -599,5 +600,6 @@ TASK_KINDS: dict[str, TaskKind] = {
                  ["Achievements and open risks listed", "Next objective proposed"]),
         *_build_kinds(TaskKind),
         *_launch_kinds(TaskKind),
+        *_ship_kinds(TaskKind),
     ]
 }

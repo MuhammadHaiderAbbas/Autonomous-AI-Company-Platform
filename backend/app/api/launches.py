@@ -20,8 +20,11 @@ from app.launch import metrics
 from app.launch.site import ACCENTS, STYLE_CSS, render_index
 from app.models import Company, ContentDraft, Launch, Product, WaitlistSignup
 from app.orchestration import launch as launch_ops
+from app.orchestration import ship as ship_ops
 from app.orchestration.engine import now
 from app.schemas import (
+    AppBuildRequest,
+    BuildOut,
     DraftOut,
     DraftUpdate,
     LaunchCreate,
@@ -53,7 +56,8 @@ def _api_base(request: Request) -> str:
 async def _out(session: AsyncSession, rows: list[Launch]) -> list[LaunchOut]:
     counts = await metrics.totals(session, [r.id for r in rows])
     return [LaunchOut.model_validate(r).model_copy(update={
-        "visits": counts.get(r.id, (0, 0))[0], "signups": counts.get(r.id, (0, 0))[1], "warnings": _warnings(r)})
+        "visits": counts.get(r.id, (0, 0, 0))[0], "signups": counts.get(r.id, (0, 0, 0))[1],
+        "app_opens": counts.get(r.id, (0, 0, 0))[2], "warnings": _warnings(r)})
         for r in rows]
 
 
@@ -129,6 +133,22 @@ async def revise(launch_id: uuid.UUID, body: RevisionRequest, request: Request,
     return task
 
 
+@router.post("/{launch_id}/app", response_model=BuildOut, status_code=status.HTTP_201_CREATED)
+async def build_app(launch_id: uuid.UUID, body: AppBuildRequest, request: Request,
+                    ctx: CompanyContext = Depends(company_context)):
+    """Ask the engineers to build the product's browser app (or to change the live one)."""
+    if await _github(ctx.session, ctx.company.owner_id) is None:
+        raise HTTPException(status.HTTP_409_CONFLICT, "Connect GitHub under Integrations before building the app")
+    launch = await _get(ctx, launch_id, lock=True)
+    if launch.status == "live":
+        launch.api_base = _api_base(request)  # the app and the republished page count opens at the current address
+    build = await ship_ops.start_app_build(ctx.session, await _company(ctx), ctx.user_id, launch,
+                                           override=body.override, brief=body.brief)
+    await ctx.session.commit()
+    await ctx.session.refresh(build)
+    return BuildOut.model_validate(build)
+
+
 @router.post("/{launch_id}/support", response_model=TaskOut, status_code=status.HTTP_201_CREATED)
 async def draft_replies(launch_id: uuid.UUID, ctx: CompanyContext = Depends(company_context)):
     launch = await _get(ctx, launch_id)
@@ -153,7 +173,8 @@ async def preview(launch_id: uuid.UUID, ctx: CompanyContext = Depends(company_co
         raise HTTPException(status.HTTP_409_CONFLICT, "The landing page has not been written yet")
     product = await ctx.session.get(Product, launch.product_id)
     page = render_index(launch.landing_copy, product_name=product.name, company_name=ctx.company.name,
-                        contact_email=launch.contact_email, api_base=launch.api_base, site_key=launch.site_key)
+                        contact_email=launch.contact_email, api_base=launch.api_base, site_key=launch.site_key,
+                        app_live=launch.app_published_at is not None)
     light, dark = ACCENTS.get(str(launch.landing_copy.get("accent")), ACCENTS["indigo"])
     css = STYLE_CSS.replace("ACCENT_LIGHT", light).replace("ACCENT_DARK", dark)
     # Inline the stylesheet and drop the script: the preview frame is sandboxed and display only.
@@ -266,8 +287,9 @@ async def update_draft(launch_id: uuid.UUID, draft_id: uuid.UUID, body: DraftUpd
                 signup = await ctx.session.get(WaitlistSignup, draft.signup_id)
                 if signup is not None:
                     signup.reply_status = "replied"
-        what = "reply" if draft.kind == "support_reply" else f"{draft.channel.replace('_', ' ')} post"
-        verb = {"approved": "Approved", "posted": "Marked as sent" if draft.kind == "support_reply"
+        what = {"support_reply": "reply", "app_invite": "app invitation"}.get(
+            draft.kind, f"{draft.channel.replace('_', ' ')} post")
+        verb = {"approved": "Approved", "posted": "Marked as sent" if draft.channel == "email"
                 else "Marked as posted", "discarded": "Discarded", "draft": "Reopened"}[body.status]
         audit(ctx.session, action=f"draft.{body.status}", company_id=ctx.company.id, actor_type="user",
               actor_id=ctx.user_id, actor_name="Owner", resource_type="content_draft", resource_id=draft.id,

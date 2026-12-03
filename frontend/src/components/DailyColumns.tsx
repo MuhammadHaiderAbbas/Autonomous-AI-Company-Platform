@@ -11,7 +11,7 @@ export function shortDay(day: string): string {
 function niceMax(max: number): number {
   if (max <= 2) return 2;
   const step = 10 ** Math.floor(Math.log10(max));
-  for (const m of [1, 2, 4, 5, 10]) if (m * step >= max) return m * step;
+  for (const m of [1, 2, 4, 5, 6, 8, 10]) if (m * step >= max && (m * step) % 2 === 0) return m * step;
   return 10 * step;
 }
 

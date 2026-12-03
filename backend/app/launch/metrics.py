@@ -1,5 +1,5 @@
-"""Launch metrics, computed only from what was actually recorded: anonymous page-view counters and waitlist
-signups. Nothing is estimated here."""
+"""Launch metrics, computed only from what was actually recorded: anonymous page-view and app-open counters and
+waitlist signups. Nothing is estimated here."""
 
 from __future__ import annotations
 
@@ -9,11 +9,11 @@ from typing import Any
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models import Launch, PageView, WaitlistSignup
+from app.models import AppOpen, Launch, PageView, WaitlistSignup
 
 
-async def totals(session: AsyncSession, launch_ids: list[Any]) -> dict[Any, tuple[int, int]]:
-    """{launch_id: (visits, signups)} for several launches."""
+async def totals(session: AsyncSession, launch_ids: list[Any]) -> dict[Any, tuple[int, int, int]]:
+    """{launch_id: (visits, signups, app opens)} for several launches."""
     if not launch_ids:
         return {}
     visits = dict((await session.execute(
@@ -24,7 +24,11 @@ async def totals(session: AsyncSession, launch_ids: list[Any]) -> dict[Any, tupl
         select(WaitlistSignup.launch_id, func.count())
         .where(WaitlistSignup.launch_id.in_(launch_ids)).group_by(WaitlistSignup.launch_id)
     )).all())
-    return {i: (int(visits.get(i, 0)), int(signups.get(i, 0))) for i in launch_ids}
+    opens = dict((await session.execute(
+        select(AppOpen.launch_id, func.coalesce(func.sum(AppOpen.opens), 0))
+        .where(AppOpen.launch_id.in_(launch_ids)).group_by(AppOpen.launch_id)
+    )).all())
+    return {i: (int(visits.get(i, 0)), int(signups.get(i, 0)), int(opens.get(i, 0))) for i in launch_ids}
 
 
 async def launch_metrics(session: AsyncSession, launch: Launch, days: int = 30) -> dict[str, Any]:
@@ -39,7 +43,12 @@ async def launch_metrics(session: AsyncSession, launch: Launch, days: int = 30) 
         .where(WaitlistSignup.launch_id == launch.id).group_by(signup_day, WaitlistSignup.source)
     )).all()
 
-    by_day: dict[date, dict[str, int]] = {start + timedelta(days=i): {"visits": 0, "signups": 0} for i in range(days)}
+    open_rows = (await session.execute(
+        select(AppOpen.day, AppOpen.source, AppOpen.opens).where(AppOpen.launch_id == launch.id)
+    )).all()
+
+    by_day: dict[date, dict[str, int]] = {start + timedelta(days=i): {"visits": 0, "signups": 0, "app_opens": 0}
+                                          for i in range(days)}
     by_source: dict[str, dict[str, int]] = {}
     total_visits = total_signups = 0
     for day, source, views in visit_rows:
@@ -52,6 +61,14 @@ async def launch_metrics(session: AsyncSession, launch: Launch, days: int = 30) 
         if day in by_day:
             by_day[day]["signups"] += count
         by_source.setdefault(source, {"visits": 0, "signups": 0})["signups"] += count
+
+    app_sources: dict[str, int] = {}
+    total_opens = 0
+    for day, source, opens in open_rows:
+        total_opens += opens
+        if day in by_day:
+            by_day[day]["app_opens"] += opens
+        app_sources[source] = app_sources.get(source, 0) + opens
 
     def rate(signups: int, visits: int) -> float | None:
         return round(signups / visits, 4) if visits else None
@@ -72,6 +89,11 @@ async def launch_metrics(session: AsyncSession, launch: Launch, days: int = 30) 
         "messages": with_message,
         "unanswered_messages": unanswered,
         "days_live": (today - launch.published_at.astimezone(UTC).date()).days + 1 if launch.published_at else 0,
+        "app_opens": total_opens,
+        "app_days_live": (today - launch.app_published_at.astimezone(UTC).date()).days + 1
+        if launch.app_published_at else 0,
+        "app_sources": [{"source": s, "opens": n}
+                        for s, n in sorted(app_sources.items(), key=lambda kv: (-kv[1], kv[0]))],
         "by_day": [{"day": d.isoformat(), **v} for d, v in sorted(by_day.items())],
         "by_source": sorted(({"source": s, **v, "conversion_rate": rate(v["signups"], v["visits"])}
                              for s, v in by_source.items()), key=lambda r: (-r["visits"], -r["signups"], r["source"])),

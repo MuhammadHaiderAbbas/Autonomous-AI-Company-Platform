@@ -1,6 +1,6 @@
 import { useState, type FormEvent } from "react";
 import { Link } from "react-router";
-import { ExternalLink, GitPullRequest, Hammer } from "lucide-react";
+import { AppWindow, ExternalLink, GitPullRequest, Hammer } from "lucide-react";
 import { api } from "../lib/api";
 import { useAction, useGitHub } from "../lib/queries";
 import { humanize, isSimulated, plural, stripSim, when } from "../lib/format";
@@ -127,7 +127,10 @@ export function BuildView({ companyId, build }: { companyId: string; build: Buil
   return (
     <div className="space-y-4 rounded-lg border border-slate-800 p-4">
       <div className="flex flex-wrap items-center gap-2">
-        <h3 className="flex items-center gap-2 text-sm font-semibold text-slate-100"><Hammer className="size-4 text-indigo-300" /> Build</h3>
+        <h3 className="flex items-center gap-2 text-sm font-semibold text-slate-100">
+          {build.kind === "web_app" ? <AppWindow className="size-4 text-indigo-300" /> : <Hammer className="size-4 text-indigo-300" />}
+          {build.kind === "web_app" ? (build.brief ? "App change" : "App build") : "Build"}
+        </h3>
         <Badge tone={TONE[build.status]}>{humanize(build.status)}</Badge>
         {build.stack && <Badge>{build.stack}</Badge>}
         <Badge>{build.private ? "private" : "public"}</Badge>
@@ -145,7 +148,16 @@ export function BuildView({ companyId, build }: { companyId: string; build: Buil
           </Button>
         )}
       </div>
+      {build.brief && (
+        <p className="rounded-lg bg-slate-950/60 px-3 py-2 text-sm text-slate-300"><span className="text-slate-500">Your request: </span>{build.brief}</p>
+      )}
       {build.summary && <p className="text-sm text-slate-400">{stripSim(build.summary)}</p>}
+      {build.kind === "web_app" && (
+        <p className="text-xs text-slate-500">
+          The browser app lives in <span className="font-mono">web/</span> of the product repository; agents may change nothing else.
+          You approve shipping it on the <Link to={`/companies/${companyId}/launch`} className="text-indigo-300 hover:text-indigo-200">Launch</Link> page.
+        </p>
+      )}
       {build.plan.length > 0 ? (
         <>
           <div className="flex items-center gap-3">

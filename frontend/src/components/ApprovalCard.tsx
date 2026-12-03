@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { Link } from "react-router";
-import { Eye, GitPullRequest } from "lucide-react";
+import { AppWindow, Code, Eye, GitPullRequest } from "lucide-react";
 import { api } from "../lib/api";
 import { useAction } from "../lib/queries";
 import type { Approval } from "../lib/types";
@@ -11,7 +11,8 @@ export default function ApprovalCard({ approval, companyName }: { approval: Appr
   const isBudget = approval.action_type === "budget_increase";
   const isMerge = approval.action_type === "merge_pull_request";
   const isPublish = approval.action_type === "publish_site";
-  const sendsBack = isMerge || isPublish;
+  const isShip = approval.action_type === "ship_app";
+  const sendsBack = isMerge || isPublish || isShip;
   const payload = approval.action_payload;
   const [amount, setAmount] = useState(approval.action_payload.proposed_increase ?? "");
   const [note, setNote] = useState("");
@@ -46,6 +47,19 @@ export default function ApprovalCard({ approval, companyName }: { approval: Appr
           <Eye className="size-4" /> Preview the landing page
         </Link>
       )}
+      {isShip && (
+        <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-sm">
+          {payload.repo && (
+            <a href={`https://github.com/${payload.repo}/tree/HEAD/web`} target="_blank" rel="noreferrer"
+              className="inline-flex items-center gap-1 text-indigo-300 hover:text-indigo-200">
+              <Code className="size-4" /> Read the app's code <span className="font-mono text-xs text-slate-500">({payload.repo})</span>
+            </a>
+          )}
+          <Link to={`/companies/${approval.company_id}/products`} className="inline-flex items-center gap-1 text-indigo-300 hover:text-indigo-200">
+            <AppWindow className="size-4" /> See its pull requests
+          </Link>
+        </div>
+      )}
       {approval.resolution_note && <p className="mt-2 text-sm text-slate-400">Note: {approval.resolution_note}</p>}
       {pending && (
         <div className="mt-4 flex flex-wrap items-end gap-2">
@@ -56,13 +70,14 @@ export default function ApprovalCard({ approval, companyName }: { approval: Appr
             </label>
           )}
           <label className="min-w-40 flex-1">
-            <span className="text-xs text-slate-400">{isMerge ? "Note (sent to the engineer if you request changes)" : isPublish ? "Note (what to change, if you request changes)" : "Note (optional)"}</span>
+            <span className="text-xs text-slate-400">{isMerge ? "Note (sent to the engineer if you request changes)" : isPublish ? "Note (what to change, if you request changes)" : isShip ? "Note (what the engineers should change first, if anything)" : "Note (optional)"}</span>
             <input className={inputClass} value={note} maxLength={2000} onChange={(e) => setNote(e.target.value)} />
           </label>
-          <Button onClick={() => decide.mutate(true)} busy={decide.isPending && decide.variables === true}>{isMerge ? "Approve and merge" : isPublish ? "Approve and publish" : "Approve"}</Button>
+          <Button onClick={() => decide.mutate(true)} busy={decide.isPending && decide.variables === true}>{isMerge ? "Approve and merge" : isPublish ? "Approve and publish" : isShip ? "Approve and ship" : "Approve"}</Button>
           <Button variant="secondary" onClick={() => decide.mutate(false)} busy={decide.isPending && decide.variables === false}
-            title={isMerge ? "Send it back to the engineer with your note" : isPublish ? "Have the page rewritten with your note" : undefined}>
-            {sendsBack ? "Request changes" : "Reject"}
+            title={isMerge ? "Send it back to the engineer with your note" : isPublish ? "Have the page rewritten with your note"
+              : isShip ? (note.trim() ? "The engineers make your change in a new pull request, then you are asked again" : "Leave the app unpublished for now") : undefined}>
+            {isShip && !note.trim() ? "Don't ship" : sendsBack ? "Request changes" : "Reject"}
           </Button>
         </div>
       )}

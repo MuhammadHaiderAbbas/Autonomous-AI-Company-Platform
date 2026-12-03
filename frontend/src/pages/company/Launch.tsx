@@ -2,16 +2,16 @@ import { useEffect, useMemo, useState, type FormEvent, type ReactNode } from "re
 import { Link } from "react-router";
 import { useQuery } from "@tanstack/react-query";
 import {
-  Check, ClipboardCopy, Download, ExternalLink, Eye, Globe, Mail, Megaphone, MessageSquareReply, Rocket, Send,
-  Table2, Trash2, TrendingUp, X,
+  AppWindow, Check, ClipboardCopy, Download, ExternalLink, Eye, Globe, Hammer, Mail, Megaphone, MessageSquareReply,
+  Rocket, Send, ShieldCheck, Table2, Trash2, TrendingUp, X,
 } from "lucide-react";
 import { api, download } from "../../lib/api";
 import { useCompanyEvents } from "../../lib/events";
 import {
-  useAction, useCompany, useDrafts, useGitHub, useLaunches, useLaunchMetrics, useProducts, useSignups,
+  useAction, useBuilds, useCompany, useDrafts, useGitHub, useLaunches, useLaunchMetrics, useProducts, useSignups,
 } from "../../lib/queries";
 import { ago, humanize, isSimulated, plural, stripSim, when } from "../../lib/format";
-import type { Company, ContentDraft, Launch, LaunchMetrics, Product } from "../../lib/types";
+import type { AppStatus, Build, Company, ContentDraft, Launch, LaunchMetrics, Product } from "../../lib/types";
 import {
   Badge, Button, Card, Empty, ErrorNote, Field, List, Meter, PageHeader, SimBadge, Spinner, Stat, cx, inputClass,
 } from "../../components/ui";
@@ -62,6 +62,22 @@ const CHANNEL: Record<string, string> = {
   product_hunt: "Product Hunt",
   indie_hackers: "Indie Hackers",
   dev_to: "DEV",
+};
+
+const APP_LABEL: Record<AppStatus, string> = {
+  none: "Not built yet",
+  building: "Building",
+  awaiting_approval: "Awaiting your approval",
+  publishing: "Publishing",
+  live: "Live",
+};
+
+const APP_TONE: Record<AppStatus, string | undefined> = {
+  none: undefined,
+  building: "queued",
+  awaiting_approval: "pending",
+  publishing: "queued",
+  live: "running",
 };
 
 const pct = (rate: number | null | undefined) => (rate == null ? "—" : `${(rate * 100).toFixed(rate < 0.1 ? 1 : 0)}%`);
@@ -308,6 +324,7 @@ function LaunchView({ company, launch, product }: { company: Company; launch: La
       </Card>
 
       {launch.published_at && <Results company={company} launch={launch} />}
+      {launch.published_at && <ShipCard company={company} launch={launch} product={product} />}
       {launch.review.summary && <ReviewCard launch={launch} />}
       {launch.published_at && <Signups company={company} launch={launch} />}
       <Drafts companyId={id} launchId={launch.id} drafts={drafts.data} loading={drafts.isLoading} error={drafts.error} />
@@ -324,6 +341,7 @@ function Results({ company, launch }: { company: Company; launch: Launch }) {
   const [table, setTable] = useState(false);
   const metrics = useLaunchMetrics(company.id, launch.id, days);
   const m = metrics.data;
+  const app = launch.app_published_at !== null;
   return (
     <div className="space-y-4">
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
@@ -353,24 +371,33 @@ function Results({ company, launch }: { company: Company; launch: Launch }) {
           <div className="max-h-80 overflow-auto">
             <table className="w-full text-sm">
               <thead className="sticky top-0 bg-slate-900 text-left text-xs text-slate-500">
-                <tr><th className="py-1.5 font-medium">Day</th><th className="py-1.5 text-right font-medium">Visits</th><th className="py-1.5 text-right font-medium">Signups</th></tr>
+                <tr>
+                  <th className="py-1.5 font-medium">Day</th><th className="py-1.5 text-right font-medium">Visits</th>
+                  <th className="py-1.5 text-right font-medium">Signups</th>
+                  {app && <th className="py-1.5 text-right font-medium">App opens</th>}
+                </tr>
               </thead>
               <tbody className="divide-y divide-slate-800 tabular-nums text-slate-300">
                 {[...m.by_day].reverse().map((d) => (
-                  <tr key={d.day}><td className="py-1.5">{shortDay(d.day)}</td><td className="py-1.5 text-right">{d.visits}</td><td className="py-1.5 text-right">{d.signups}</td></tr>
+                  <tr key={d.day}>
+                    <td className="py-1.5">{shortDay(d.day)}</td><td className="py-1.5 text-right">{d.visits}</td>
+                    <td className="py-1.5 text-right">{d.signups}</td>
+                    {app && <td className="py-1.5 text-right">{d.app_opens}</td>}
+                  </tr>
                 ))}
               </tbody>
             </table>
           </div>
         ) : (
-          <div className="grid gap-8 pt-3 lg:grid-cols-2">
+          <div className={cx("grid gap-8 pt-3 lg:grid-cols-2", app && "xl:grid-cols-3")}>
             <DailyColumns title="Visits" unit={["visit", "visits"]} data={m.by_day.map((d) => ({ day: d.day, value: d.visits }))} />
             <DailyColumns title="Signups" unit={["signup", "signups"]} data={m.by_day.map((d) => ({ day: d.day, value: d.signups }))} />
+            {app && <DailyColumns title="App opens" unit={["open", "opens"]} data={m.by_day.map((d) => ({ day: d.day, value: d.app_opens }))} />}
           </div>
         )}
         <p className="mt-4 text-xs text-slate-500">
-          Visits are counted without cookies and skipped for browsers that send Do Not Track or Global Privacy Control,
-          so they are a lower bound.
+          {app ? "Visits and app opens are" : "Visits are"} counted without cookies and skipped for browsers that send
+          Do Not Track or Global Privacy Control, so they are a lower bound.
         </p>
       </Card>
       {m && m.by_source.length > 0 && (
@@ -404,6 +431,182 @@ function Results({ company, launch }: { company: Company; launch: Launch }) {
   );
 }
 
+function ShipCard({ company, launch, product }: { company: Company; launch: Launch; product?: Product }) {
+  const id = company.id;
+  const builds = useBuilds(id);
+  const metrics = useLaunchMetrics(id, launch.id, 30);
+  const [changing, setChanging] = useState(false);
+  const [brief, setBrief] = useState("");
+  const start = useAction((body: object) => api<Build>(`/companies/${id}/launches/${launch.id}/app`, { method: "POST", body }), id);
+  const status = launch.app_status;
+  const live = launch.app_published_at !== null;
+  const busy = company.status === "running";
+  const build = builds.data?.find((b) => b.id === launch.app_build_id);
+  const merged = build?.plan.filter((i) => i.status === "done").length ?? 0;
+  const reached = launch.signups >= launch.signup_goal;
+  const name = stripSim(product?.name ?? "the product");
+  const repo = build?.repo_full_name ?? builds.data?.find((b) => b.product_id === launch.product_id && b.repo_full_name)?.repo_full_name;
+  const autoShip = company.settings.auto_publish_app === true;
+  const m = metrics.data;
+
+  const buildApp = () => {
+    if (!reached && !window.confirm(
+      `The waitlist has ${launch.signups} of its ${launch.signup_goal} signup goal. Reaching it is the evidence that ` +
+      "people want this app. Build it anyway?")) return;
+    start.mutate({ override: !reached });
+  };
+  const requestChange = (e: FormEvent) => {
+    e.preventDefault();
+    start.mutate({ brief: brief.trim() }, { onSuccess: () => { setChanging(false); setBrief(""); } });
+  };
+
+  const progress: Partial<Record<AppStatus, ReactNode>> = {
+    building: (
+      <>
+        The engineers are {live ? "changing" : "building"} the app in <span className="font-mono">web/</span>
+        {build && build.plan.length > 0 ? `: ${merged} of ${plural(build.plan.length, "pull request")} merged.` : ", starting with a plan."}
+        <Link to={`/companies/${id}/products`} className="ml-auto whitespace-nowrap text-sky-100 underline">Pull requests</Link>
+      </>
+    ),
+    awaiting_approval: (
+      <>
+        The app {live ? "update " : ""}is built and every pull request passed CI and review. Approve it to publish.
+        <Link to="/approvals" className="ml-auto whitespace-nowrap text-sky-100 underline">Open approvals</Link>
+      </>
+    ),
+    publishing: <>Publishing to GitHub Pages and checking that the app opens. This usually takes a minute or two.</>,
+  };
+
+  return (
+    <Card
+      title={
+        <span className="flex flex-wrap items-center gap-2">
+          <AppWindow className="size-4 text-slate-400" /> {name} app
+          <Badge tone={APP_TONE[status]}>{live && status !== "live" ? `Live · ${APP_LABEL[status].toLowerCase()}` : APP_LABEL[status]}</Badge>
+        </span>
+      }
+    >
+      <div className="space-y-4">
+        {progress[status] && (
+          <p className="flex flex-wrap items-center gap-x-2 gap-y-1 rounded-lg bg-sky-500/10 px-3 py-2 text-sm text-sky-200 ring-1 ring-inset ring-sky-500/20">
+            <span className="size-2 shrink-0 animate-pulse rounded-full bg-sky-400" />
+            {progress[status]}
+          </p>
+        )}
+
+        {live && (
+          <>
+            <dl className="grid gap-x-6 gap-y-3 text-sm sm:grid-cols-2 lg:grid-cols-4">
+              <div className="min-w-0">
+                <dt className="text-xs text-slate-500">App</dt>
+                <dd className="truncate">
+                  {launch.app_url && (
+                    <a href={launch.app_url} target="_blank" rel="noreferrer" className="flex min-w-0 items-center gap-1 text-indigo-300 hover:text-indigo-200">
+                      <span className="truncate">{launch.app_url.replace(/^https?:\/\//, "")}</span> <ExternalLink className="size-3.5 shrink-0" />
+                    </a>
+                  )}
+                </dd>
+              </div>
+              <div>
+                <dt className="text-xs text-slate-500">Shipped</dt>
+                <dd className="text-slate-300">{when(launch.app_published_at)}</dd>
+              </div>
+              <div>
+                <dt className="text-xs text-slate-500">Last updated</dt>
+                <dd className="text-slate-300">{launch.app_updated_at && launch.app_updated_at !== launch.app_published_at ? when(launch.app_updated_at) : "—"}</dd>
+              </div>
+              <div>
+                <dt className="text-xs text-slate-500">Opens</dt>
+                <dd className="tabular-nums text-slate-300">
+                  {(m?.app_opens ?? launch.app_opens).toLocaleString("en-GB")}
+                  {m && m.app_days_live > 0 && <span className="text-slate-500"> in {plural(m.app_days_live, "day")}</span>}
+                </dd>
+              </div>
+            </dl>
+            {m && m.app_sources.length > 0 && (
+              <div>
+                <h3 className="mb-1.5 text-[11px] font-medium uppercase tracking-wider text-slate-500">Where app opens came from</h3>
+                <ul className="flex flex-wrap gap-2 text-sm">
+                  {m.app_sources.map((s) => (
+                    <li key={s.source} className="rounded-md bg-slate-950/60 px-2 py-1 ring-1 ring-inset ring-slate-800">
+                      <span className="font-mono text-[13px] text-slate-200">{s.source}</span>
+                      <span className="ml-2 tabular-nums text-slate-400">{s.opens.toLocaleString("en-GB")}</span>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
+            {status === "live" && !changing && (
+              <div className="flex flex-wrap items-center gap-2">
+                <Button variant="secondary" onClick={() => setChanging(true)} disabled={busy}><Hammer className="size-4" /> Request a change</Button>
+                {busy && <span className="text-xs text-slate-500">Agents are working; this unlocks when they finish.</span>}
+              </div>
+            )}
+            {changing && (
+              <form onSubmit={requestChange} className="space-y-2">
+                <Field label="What should change in the app?"
+                  hint={`The engineers make it in new pull requests, then ${autoShip ? "the update ships automatically (Settings)" : "you approve the update before it ships"}.`}>
+                  <textarea className={inputClass} rows={3} minLength={3} maxLength={2000} required value={brief}
+                    placeholder="e.g. Let people undo a delete for a few seconds; show the total at the top."
+                    onChange={(e) => setBrief(e.target.value)} />
+                </Field>
+                <div className="flex gap-2">
+                  <Button type="submit" busy={start.isPending}>Ask the engineers</Button>
+                  <Button type="button" variant="ghost" onClick={() => setChanging(false)}>Cancel</Button>
+                </div>
+              </form>
+            )}
+          </>
+        )}
+
+        {!live && status === "none" && (
+          <>
+            <p className="max-w-3xl text-sm text-slate-400">
+              The engineers build {name} as a browser app: it runs in each visitor's browser and keeps their data there,
+              so there is no server to run or pay for. They write it in <span className="font-mono">web/</span> of
+              {repo ? <span className="font-mono text-slate-300"> {repo}</span> : " the product repository"} through the
+              same pull requests, CI and reviews, and it is published at{" "}
+              <span className="font-mono text-slate-300">{(launch.site_url ?? "").replace(/^https?:\/\//, "")}app/</span>{" "}
+              {autoShip ? "as soon as it is merged (automatic shipping is on in Settings)" : "once you approve it"}. The
+              landing page then gets an “Open the app” button, and an invitation to the waitlist is drafted for you to send.
+            </p>
+            {launch.status === "live" ? (
+              <div className="flex flex-wrap items-end gap-x-6 gap-y-3">
+                <div className="w-full max-w-xs">
+                  <div className="flex justify-between text-xs text-slate-400">
+                    <span>Waitlist</span>
+                    <span className="tabular-nums">{launch.signups.toLocaleString("en-GB")} / {launch.signup_goal.toLocaleString("en-GB")}</span>
+                  </div>
+                  <div className="mt-1"><Meter value={launch.signups} max={launch.signup_goal} tone="good" /></div>
+                </div>
+                <Button variant={reached ? "primary" : "secondary"} onClick={buildApp} busy={start.isPending} disabled={busy}>
+                  <Hammer className="size-4" /> {reached ? "Build the app" : "Build it anyway"}
+                </Button>
+                <span className="text-xs text-slate-500">
+                  {busy ? "Agents are working; this unlocks when they finish." : reached
+                    ? "The signup goal is reached. Uses the company's AI budget."
+                    : "Building waits for the signup goal, the evidence that people want it."}
+                </span>
+              </div>
+            ) : (
+              <p className="text-sm text-slate-500">The app can be built while the waitlist is open.</p>
+            )}
+          </>
+        )}
+
+        {(live || status !== "none") && (
+          <p className="flex items-start gap-2 text-xs text-slate-500">
+            <ShieldCheck className="mt-px size-3.5 shrink-0 text-slate-500" />
+            Every page of the app is published under a security policy ACOS writes: it can load only its own files and
+            cannot send what people type to any server. Only an anonymous open count comes back here.
+          </p>
+        )}
+        <ErrorNote error={start.error} />
+      </div>
+    </Card>
+  );
+}
+
 function GoalTile({ company, launch, metrics }: { company: Company; launch: Launch; metrics?: LaunchMetrics }) {
   const [editing, setEditing] = useState(false);
   const [goal, setGoal] = useState(String(launch.signup_goal));
@@ -433,7 +636,7 @@ function GoalTile({ company, launch, metrics }: { company: Company; launch: Laun
       )}
       <div className="mt-2"><Meter value={signups} max={launch.signup_goal} tone="good" /></div>
       <div className={cx("mt-1 text-xs", reached ? "text-emerald-400" : "text-slate-400")}>
-        {reached ? "Goal reached: the case for building the app is real" : "Building the app waits for this goal"}
+        {launch.app_published_at ? "The app is live" : reached ? "Goal reached: the case for building the app is real" : "Building the app waits for this goal"}
       </div>
       <ErrorNote error={save.error} />
     </div>
@@ -551,6 +754,7 @@ function Drafts({ companyId, launchId, drafts, loading, error }: {
   const closed = all.length - all.filter((d) => d.status !== "posted" && d.status !== "discarded").length;
   const posts = visible.filter((d) => d.kind === "launch_post");
   const replies = visible.filter((d) => d.kind === "support_reply");
+  const invites = visible.filter((d) => d.kind === "app_invite");
   if (all.length === 0) return null;
   return (
     <Card
@@ -567,6 +771,11 @@ function Drafts({ companyId, launchId, drafts, loading, error }: {
       </p>
       <ErrorNote error={error} />
       <div className="space-y-6">
+        {invites.length > 0 && (
+          <Section title="Invitation to the waitlist">
+            <div className="grid grid-cols-1 gap-3 xl:grid-cols-2">{invites.map((d) => <DraftCard key={d.id} companyId={companyId} launchId={launchId} draft={d} />)}</div>
+          </Section>
+        )}
         {posts.length > 0 && (
           <Section title="Launch posts">
             <div className="grid grid-cols-1 gap-3 xl:grid-cols-2">{posts.map((d) => <DraftCard key={d.id} companyId={companyId} launchId={launchId} draft={d} />)}</div>
@@ -594,6 +803,8 @@ function DraftCard({ companyId, launchId, draft }: { companyId: string; launchId
   const open = draft.status === "draft" || draft.status === "approved";
   const dirty = title !== draft.title || body !== draft.body;
   const reply = draft.kind === "support_reply";
+  const invite = draft.kind === "app_invite";
+  const email = reply || invite;
   const copy = async () => {
     const text = [title, body].filter(Boolean).join("\n\n");
     try {
@@ -608,7 +819,7 @@ function DraftCard({ companyId, launchId, draft }: { companyId: string; launchId
   return (
     <article className="flex min-w-0 flex-col gap-3 rounded-lg bg-slate-950/50 p-3 ring-1 ring-slate-800">
       <header className="flex flex-wrap items-center gap-2">
-        <span className="text-sm font-medium text-slate-100">{reply ? "Reply" : CHANNEL[draft.channel] ?? humanize(draft.channel)}</span>
+        <span className="text-sm font-medium text-slate-100">{reply ? "Reply" : invite ? "Email" : CHANNEL[draft.channel] ?? humanize(draft.channel)}</span>
         {draft.target && <span className="truncate text-xs text-slate-400">{reply ? `to ${draft.recipient ?? "a deleted signup"}` : draft.target}</span>}
         <span className="ml-auto flex items-center gap-1.5">
           <SimBadge show={isSimulated(draft.body) || isSimulated(draft.title)} />
@@ -618,9 +829,15 @@ function DraftCard({ companyId, launchId, draft }: { companyId: string; launchId
       {reply && draft.recipient && (
         <p className="text-xs text-slate-500">Send from your own email to <span className="font-mono text-slate-300">{draft.recipient}</span>.</p>
       )}
+      {invite && (
+        <p className="text-xs text-slate-500">
+          Send from your own email with the waitlist in BCC, so people don't see each other's addresses. The CSV button
+          in the Waitlist card downloads them.
+        </p>
+      )}
       {(draft.title || open) && (
         <input aria-label="Title" className={inputClass} value={title} readOnly={!open} maxLength={300}
-          placeholder={reply ? "Subject" : "Title (if the channel has one)"} onChange={(e) => setTitle(e.target.value)} />
+          placeholder={email ? "Subject" : "Title (if the channel has one)"} onChange={(e) => setTitle(e.target.value)} />
       )}
       <textarea aria-label="Body" className={inputClass + " min-h-40 font-[inherit] leading-relaxed"} value={body} readOnly={!open}
         maxLength={20000} onChange={(e) => setBody(e.target.value)} />
@@ -638,8 +855,8 @@ function DraftCard({ companyId, launchId, draft }: { companyId: string; launchId
             { onSuccess: () => setMarking(false) });
         }}>
           <input type="url" aria-label="Link to the post" className={inputClass + " min-w-0 flex-1"} value={postedUrl}
-            placeholder={reply ? "Optional" : "Link to your post (optional)"} pattern="https?://\S+" onChange={(e) => setPostedUrl(e.target.value)} />
-          <Button type="submit" busy={update.isPending}><Send className="size-4" /> Mark {reply ? "sent" : "posted"}</Button>
+            placeholder={email ? "Optional" : "Link to your post (optional)"} pattern="https?://\S+" onChange={(e) => setPostedUrl(e.target.value)} />
+          <Button type="submit" busy={update.isPending}><Send className="size-4" /> Mark {email ? "sent" : "posted"}</Button>
           <Button type="button" variant="ghost" onClick={() => setMarking(false)}>Cancel</Button>
         </form>
       )}
@@ -654,14 +871,14 @@ function DraftCard({ companyId, launchId, draft }: { companyId: string; launchId
           <Button variant="secondary" className="px-2.5 py-1 text-xs" busy={update.isPending} onClick={() => update.mutate({ ...edits, status: "approved" })}>Approve</Button>
         )}
         {open && !marking && (
-          <Button className="px-2.5 py-1 text-xs" onClick={() => setMarking(true)}>Mark {reply ? "sent" : "posted"}</Button>
+          <Button className="px-2.5 py-1 text-xs" onClick={() => setMarking(true)}>Mark {email ? "sent" : "posted"}</Button>
         )}
         {open && (
           <Button variant="ghost" className="ml-auto px-2.5 py-1 text-xs text-slate-400" busy={update.isPending}
             onClick={() => update.mutate({ status: "discarded" })}>Discard</Button>
         )}
         {!open && (
-          <span className="text-xs text-slate-500">{draft.status === "posted" ? `Marked ${reply ? "sent" : "posted"} ${ago(draft.posted_at)}` : "Discarded"}</span>
+          <span className="text-xs text-slate-500">{draft.status === "posted" ? `Marked ${email ? "sent" : "posted"} ${ago(draft.posted_at)}` : "Discarded"}</span>
         )}
         {!open && (
           <Button variant="ghost" className="ml-auto px-2.5 py-1 text-xs text-slate-400" busy={update.isPending}

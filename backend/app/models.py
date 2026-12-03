@@ -297,6 +297,8 @@ class Build(Base):
     default_branch: Mapped[str | None] = mapped_column(String(100))
     scaffold_sha: Mapped[str | None] = mapped_column(String(64))
     stack: Mapped[str | None] = mapped_column(String(30))
+    kind: Mapped[str] = mapped_column(String(20), server_default="mvp")  # mvp | web_app
+    brief: Mapped[str] = mapped_column(Text, server_default="")
     summary: Mapped[str] = mapped_column(Text, server_default="")
     plan: Mapped[list[dict[str, Any]]] = mapped_column(JSONB, server_default="[]")
     created_at: Mapped[datetime] = _created()
@@ -359,6 +361,16 @@ class Launch(Base):
     )
     published_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     closed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # Ship phase: the product's browser app, published under app/ on the same site.
+    app_status: Mapped[str] = mapped_column(String(30), server_default="none")
+    app_build_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
+    app_url: Mapped[str | None] = mapped_column(Text)
+    app_commit: Mapped[str | None] = mapped_column(String(64))
+    app_source_sha: Mapped[str | None] = mapped_column(String(64))
+    app_files: Mapped[list[str]] = mapped_column(JSONB, server_default="[]")
+    app_gate: Mapped[dict[str, Any]] = mapped_column(JSONB, server_default="{}")
+    app_published_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    app_updated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
 class WaitlistSignup(Base):
@@ -382,6 +394,15 @@ class PageView(Base):
     day: Mapped[date] = mapped_column(Date, primary_key=True)
     source: Mapped[str] = mapped_column(String(60), primary_key=True)
     views: Mapped[int] = mapped_column(Integer, server_default="0")
+
+
+class AppOpen(Base):
+    __tablename__ = "app_opens"
+    company_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("companies.id"))
+    launch_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True)
+    day: Mapped[date] = mapped_column(Date, primary_key=True)
+    source: Mapped[str] = mapped_column(String(60), primary_key=True)
+    opens: Mapped[int] = mapped_column(Integer, server_default="0")
 
 
 class ContentDraft(Base):
