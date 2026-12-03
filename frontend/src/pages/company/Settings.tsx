@@ -1,0 +1,97 @@
+import { useState, type FormEvent } from "react";
+import { api } from "../../lib/api";
+import { useAction, useCompany, useSystemStatus } from "../../lib/queries";
+import type { Company } from "../../lib/types";
+import { Button, Card, ErrorNote, Field, Spinner, inputClass } from "../../components/ui";
+import { useCompanyId } from "../../components/CompanyLayout";
+
+const LIMITS = [
+  ["max_research_rounds", "Research rounds per cycle", 1, 10, 3],
+  ["max_tasks_per_cycle", "Tasks per cycle", 5, 200, 30],
+  ["max_task_depth", "Delegation depth", 3, 50, 12],
+  ["max_task_attempts", "Attempts per task", 1, 10, 3],
+  ["min_opportunity_score", "Minimum opportunity score", 0, 100, 70],
+  ["min_evidence_sources", "Minimum verified sources", 1, 10, 2],
+  ["min_evidence_providers", "Minimum independent providers", 1, 3, 2],
+] as const;
+
+function SettingsForm({ company }: { company: Company }) {
+  const id = company.id;
+  const system = useSystemStatus();
+  const [name, setName] = useState(company.name);
+  const [description, setDescription] = useState(company.description);
+  const [objective, setObjective] = useState(company.objective);
+  const [limits, setLimits] = useState<Record<string, string>>(() =>
+    Object.fromEntries(LIMITS.map(([k, , , , d]) => [k, String(company.settings[k] ?? d)])));
+  const [routes, setRoutes] = useState<Record<string, string>>(() => ({
+    strategic: company.settings.ai_routes?.strategic ?? "",
+    economy: company.settings.ai_routes?.economy ?? "",
+  }));
+  const save = useAction((body: object) => api<Company>(`/companies/${id}`, { method: "PATCH", body }), id);
+
+  const submit = (e: FormEvent) => {
+    e.preventDefault();
+    const ai_routes = Object.fromEntries(Object.entries(routes).filter(([, v]) => v.trim()).map(([k, v]) => [k, v.trim()]));
+    save.mutate({
+      name, description, objective,
+      settings: { ...Object.fromEntries(Object.entries(limits).map(([k, v]) => [k, Number(v)])), ai_routes },
+    });
+  };
+
+  return (
+    <form onSubmit={submit} className="grid gap-6 xl:grid-cols-2">
+      <Card title="Company">
+        <div className="space-y-3">
+          <Field label="Name"><input className={inputClass} required minLength={2} value={name} onChange={(e) => setName(e.target.value)} /></Field>
+          <Field label="Description"><input className={inputClass} value={description} onChange={(e) => setDescription(e.target.value)} /></Field>
+          <Field label="Objective" hint="Used by the CEO when the next cycle starts.">
+            <textarea className={inputClass} rows={4} value={objective} onChange={(e) => setObjective(e.target.value)} />
+          </Field>
+        </div>
+      </Card>
+      <Card title="Autonomy limits">
+        <p className="mb-3 text-sm text-slate-400">Agents act on their own inside these limits. Hitting one pauses the company and asks you.</p>
+        <div className="grid gap-3 sm:grid-cols-2">
+          {LIMITS.map(([key, label, min, max]) => (
+            <Field key={key} label={label}>
+              <input className={inputClass} type="number" required min={min} max={max} value={limits[key]}
+                onChange={(e) => setLimits({ ...limits, [key]: e.target.value })} />
+            </Field>
+          ))}
+        </div>
+        <p className="mt-3 text-xs text-slate-500">The AI budget is changed through budget approvals, so every increase is recorded.</p>
+      </Card>
+      <Card title="AI model routes" className="xl:col-span-2">
+        <p className="mb-3 text-sm text-slate-400">
+          Override the platform defaults for this company. Comma-separated <span className="font-mono">provider:model</span> entries,
+          tried in order. Leave empty to use the defaults
+          {system.data && <> (strategic: <span className="font-mono">{system.data.routes.strategic?.join(", ")}</span>; economy:{" "}
+            <span className="font-mono">{system.data.routes.economy?.join(", ")}</span>)</>}.
+        </p>
+        <div className="grid gap-3 sm:grid-cols-2">
+          <Field label="Strategic tier (CEO, product, CTO)">
+            <input className={inputClass + " font-mono"} value={routes.strategic} placeholder="anthropic:claude-opus-5-5"
+              onChange={(e) => setRoutes({ ...routes, strategic: e.target.value })} />
+          </Field>
+          <Field label="Economy tier (research, finance)">
+            <input className={inputClass + " font-mono"} value={routes.economy} placeholder="anthropic:claude-haiku-5-5"
+              onChange={(e) => setRoutes({ ...routes, economy: e.target.value })} />
+          </Field>
+        </div>
+      </Card>
+      <div className="flex items-center gap-3 xl:col-span-2">
+        <Button type="submit" busy={save.isPending}>Save settings</Button>
+        {save.isSuccess && <span className="text-sm text-emerald-300">Saved.</span>}
+        <div className="flex-1"><ErrorNote error={save.error} /></div>
+      </div>
+    </form>
+  );
+}
+
+export default function Settings() {
+  const id = useCompanyId();
+  const company = useCompany(id);
+  if (company.isLoading) return <Spinner />;
+  if (!company.data) return <ErrorNote error={company.error} />;
+  return <SettingsForm key={company.data.id} company={company.data} />;
+}

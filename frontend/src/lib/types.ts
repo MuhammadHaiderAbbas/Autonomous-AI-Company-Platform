@@ -1,0 +1,285 @@
+export type CompanyStatus = "idle" | "running" | "paused";
+
+export interface Company {
+  id: string;
+  name: string;
+  slug: string;
+  description: string;
+  objective: string;
+  industry: string;
+  status: CompanyStatus;
+  pause_reason: string | null;
+  stage: string;
+  autonomy_level: string;
+  ai_budget_limit: string;
+  ai_spend: string;
+  currency: string;
+  settings: Record<string, unknown> & { suggested_next_objective?: string; ai_routes?: Record<string, string> };
+  current_cycle_id: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface CompanySummary extends Company {
+  agent_count: number;
+  active_tasks: number;
+  pending_approvals: number;
+  product_count: number;
+}
+
+export interface Agent {
+  id: string;
+  department_id: string | null;
+  manager_id: string | null;
+  name: string;
+  role: string;
+  title: string;
+  level: "executive" | "director" | "specialist";
+  model_tier: "strategic" | "economy";
+  model_route: string | null;
+  system_prompt: string;
+  responsibilities: string[];
+  status: "idle" | "working" | "disabled";
+  max_tokens_per_task: number;
+  tasks_completed: number;
+  tasks_failed: number;
+  created_at: string;
+  last_active_at: string | null;
+}
+
+export interface Department {
+  id: string;
+  key: string;
+  name: string;
+  description: string;
+}
+
+export interface Task {
+  id: string;
+  cycle_id: string | null;
+  parent_task_id: string | null;
+  assigned_agent_id: string | null;
+  created_by_agent_id: string | null;
+  kind: string;
+  title: string;
+  objective: string;
+  acceptance_criteria: string[];
+  priority: number;
+  status: "queued" | "running" | "succeeded" | "failed" | "blocked" | "cancelled";
+  depth: number;
+  input: Record<string, unknown>;
+  output: Record<string, unknown>;
+  error: string | null;
+  attempts: number;
+  max_attempts: number;
+  run_after: string;
+  started_at: string | null;
+  completed_at: string | null;
+  created_at: string;
+}
+
+export interface Evidence {
+  source_id: string;
+  ref: string;
+  provider: string;
+  title: string;
+  url: string;
+  supports: string;
+}
+
+export interface Opportunity {
+  id: string;
+  task_id: string | null;
+  research_round: number;
+  title: string;
+  category: string;
+  problem: string;
+  target_customer: string;
+  proposed_solution: string;
+  mvp_description: string;
+  mvp_feasible: boolean;
+  ratings: Record<string, number>;
+  score: string;
+  evidence: Evidence[];
+  verified_source_count: number;
+  distinct_providers: number;
+  critical_risks: string[];
+  assumptions: string[];
+  uncertainty: string;
+  qualifies: boolean;
+  disqualification_reasons: string[];
+  status: "candidate" | "selected" | "rejected";
+  created_at: string;
+}
+
+export interface Source {
+  id: string;
+  task_id: string | null;
+  provider: string;
+  query: string;
+  url: string;
+  title: string;
+  snippet: string;
+  metrics: Record<string, unknown>;
+  published_at: string | null;
+  fetched_at: string;
+}
+
+export interface Decision {
+  id: string;
+  company_id: string;
+  agent_id: string | null;
+  task_id: string | null;
+  decision_type: string;
+  title: string;
+  rationale: string;
+  decision: Record<string, unknown>;
+  evidence: Evidence[];
+  risk_level: string;
+  created_at: string;
+}
+
+export interface ProductSpec {
+  name: string;
+  tagline: string;
+  problem_statement: string;
+  target_users: { segment: string; pains: string[] }[];
+  value_proposition: string;
+  mvp_scope: string[];
+  out_of_scope: string[];
+  user_stories: { as_a: string; i_want: string; so_that: string; acceptance_criteria: string[] }[];
+  pricing_hypothesis: {
+    model: string;
+    price_points: { tier: string; price_gbp_per_month: number; includes: string[] }[];
+    rationale: string;
+  };
+  success_metrics: string[];
+  risks: string[];
+}
+
+export interface Architecture {
+  summary: string;
+  components: { name: string; responsibility: string; technology: string }[];
+  data_entities: { name: string; fields: string[] }[];
+  api_endpoints: { method: string; path: string; purpose: string }[];
+  infrastructure: string;
+  estimated_monthly_cost_gbp: number;
+  security_considerations: string[];
+  build_plan: { name: string; deliverables: string[] }[];
+  open_questions: string[];
+}
+
+export interface Product {
+  id: string;
+  opportunity_id: string | null;
+  name: string;
+  tagline: string;
+  status: string;
+  spec: Partial<ProductSpec>;
+  architecture: Partial<Architecture>;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface Approval {
+  id: string;
+  company_id: string;
+  requested_by_agent_id: string | null;
+  task_id: string | null;
+  action_type: string;
+  title: string;
+  description: string;
+  action_payload: Record<string, string>;
+  status: "pending" | "approved" | "rejected";
+  resolution_note: string | null;
+  created_at: string;
+  resolved_at: string | null;
+}
+
+export interface Message {
+  id: string;
+  task_id: string | null;
+  sender_agent_id: string | null;
+  recipient_agent_id: string | null;
+  message_type: string;
+  priority: string;
+  payload: Record<string, unknown>;
+  requires_response: boolean;
+  created_at: string;
+}
+
+export interface AuditEvent {
+  id: number;
+  company_id: string | null;
+  actor_type: "user" | "agent" | "system";
+  actor_id: string | null;
+  actor_name: string;
+  action: string;
+  resource_type: string | null;
+  resource_id: string | null;
+  summary: string;
+  metadata: Record<string, unknown>;
+  created_at: string;
+}
+
+export interface CompanyOverview {
+  company: Company;
+  tasks: Record<string, number>;
+  agents: Record<string, number>;
+  pending_approvals: number;
+  ai: { calls: number; input_tokens: number; output_tokens: number; spend: string; budget: string; remaining: string };
+  recent_decisions: Decision[];
+  latest_product: { id: string; name: string; tagline: string; status: string } | null;
+}
+
+export interface FinanceReport {
+  currency: string;
+  budget: string;
+  actual_spend: string;
+  remaining: string;
+  note: string;
+  by_agent_model: {
+    agent: string | null;
+    provider: string;
+    model: string;
+    calls: number;
+    input_tokens: number;
+    output_tokens: number;
+    cost: string;
+  }[];
+  recent_calls: {
+    id: string;
+    agent_id: string | null;
+    purpose: string;
+    provider: string;
+    model: string;
+    input_tokens: number;
+    output_tokens: number;
+    cost: string;
+    latency_ms: number;
+    success: boolean;
+    error: string | null;
+    created_at: string;
+  }[];
+}
+
+export interface GlobalOverview {
+  companies: Record<string, number>;
+  agents: { total: number; working: number };
+  tasks: Record<string, number>;
+  ai_spend: string;
+  pending_approvals: number;
+  revenue: string;
+  revenue_note: string;
+  recent_decisions: Decision[];
+}
+
+export interface SystemStatus {
+  database: string;
+  simulation_mode: boolean;
+  routes: Record<string, string[]>;
+  providers: { provider: string; configured: boolean }[];
+  research_providers: string[];
+  workers: { worker_id: string; last_seen: string; current_task_id: string | null; processed: number }[];
+  environment: string;
+}

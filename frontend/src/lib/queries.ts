@@ -1,0 +1,73 @@
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { api } from "./api";
+import type {
+  Agent,
+  Approval,
+  AuditEvent,
+  Company,
+  CompanyOverview,
+  CompanySummary,
+  Decision,
+  Department,
+  FinanceReport,
+  GlobalOverview,
+  Message,
+  Opportunity,
+  Product,
+  Source,
+  SystemStatus,
+  Task,
+} from "./types";
+
+export const keys = {
+  companies: ["companies"] as const,
+  company: (id: string) => ["company", id] as const,
+  approvals: ["approvals"] as const,
+  global: ["global"] as const,
+  system: ["system"] as const,
+};
+
+export const useCompanies = () => useQuery({ queryKey: keys.companies, queryFn: () => api<CompanySummary[]>("/companies") });
+export const useGlobalOverview = () =>
+  useQuery({ queryKey: keys.global, queryFn: () => api<GlobalOverview>("/system/overview"), refetchInterval: 10000 });
+export const useSystemStatus = () =>
+  useQuery({ queryKey: keys.system, queryFn: () => api<SystemStatus>("/system/status"), refetchInterval: 15000 });
+export const usePendingApprovals = () =>
+  useQuery({ queryKey: keys.approvals, queryFn: () => api<Approval[]>("/approvals"), refetchInterval: 10000 });
+
+function companyQuery<T>(id: string, path: string, options: { refetchInterval?: number } = {}) {
+  return {
+    queryKey: [...keys.company(id), path],
+    queryFn: () => api<T>(`/companies/${id}${path}`),
+    ...options,
+  };
+}
+
+export const useCompany = (id: string) => useQuery(companyQuery<Company>(id, ""));
+export const useCompanyOverview = (id: string) => useQuery(companyQuery<CompanyOverview>(id, "/overview"));
+export const useAgents = (id: string) => useQuery(companyQuery<Agent[]>(id, "/agents"));
+export const useDepartments = (id: string) => useQuery(companyQuery<Department[]>(id, "/departments"));
+export const useTasks = (id: string) => useQuery(companyQuery<Task[]>(id, "/tasks"));
+export const useOpportunities = (id: string) => useQuery(companyQuery<Opportunity[]>(id, "/opportunities"));
+export const useSources = (id: string) => useQuery(companyQuery<Source[]>(id, "/sources"));
+export const useDecisions = (id: string) => useQuery(companyQuery<Decision[]>(id, "/decisions"));
+export const useProducts = (id: string) => useQuery(companyQuery<Product[]>(id, "/products"));
+export const useCompanyApprovals = (id: string) => useQuery(companyQuery<Approval[]>(id, "/approvals"));
+export const useFinance = (id: string) => useQuery(companyQuery<FinanceReport>(id, "/finance"));
+export const useMessages = (id: string) => useQuery(companyQuery<Message[]>(id, "/messages"));
+export const useAudit = (id: string) => useQuery(companyQuery<AuditEvent[]>(id, "/audit"));
+
+/** A mutation that refreshes everything that might have changed afterwards. */
+export function useAction<TVars, TResult = unknown>(fn: (vars: TVars) => Promise<TResult>, companyId?: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: fn,
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: keys.companies });
+      void qc.invalidateQueries({ queryKey: keys.approvals });
+      void qc.invalidateQueries({ queryKey: keys.global });
+      if (companyId) void qc.invalidateQueries({ queryKey: keys.company(companyId) });
+      else void qc.invalidateQueries({ queryKey: ["company"] });
+    },
+  });
+}
