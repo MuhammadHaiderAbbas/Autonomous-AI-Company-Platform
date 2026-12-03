@@ -350,3 +350,117 @@ export interface Build {
   completed_at: string | null;
   pull_requests: PullRequest[];
 }
+
+export type LaunchStatus = "planning" | "awaiting_approval" | "publishing" | "live" | "revising" | "cancelled";
+
+export interface LaunchChannel {
+  channel: string;
+  rationale: string;
+  target: string;
+}
+
+export interface LandingCopy {
+  page_title: string;
+  meta_description: string;
+  headline: string;
+  subheadline: string;
+  problem: string;
+  benefits: { title: string; description: string }[];
+  how_it_works: string[];
+  audience: string;
+  pricing_note: string;
+  faq: { question: string; answer: string }[];
+  cta_label: string;
+  signup_prompt: string;
+  message_prompt: string;
+  accent: string;
+}
+
+export interface LaunchReview {
+  summary: string;
+  assessment: string;
+  recommendation: "keep_promoting" | "revise_page" | "build_app" | "stop";
+  next_actions: string[];
+  copy_suggestions: string[];
+  reviewed_at: string;
+  reviewer: string;
+  metrics: { visits: number; signups: number };
+}
+
+export interface Launch {
+  id: string;
+  product_id: string;
+  status: LaunchStatus;
+  site_key: string;
+  contact_email: string;
+  api_base: string;
+  requested_repo_name: string | null;
+  repo_owner: string | null;
+  repo_full_name: string | null;
+  repo_url: string | null;
+  site_url: string | null;
+  pages_status: string | null;
+  plan: Partial<{
+    positioning: string;
+    target_audience: string;
+    key_message: string;
+    channels: LaunchChannel[];
+    visit_goal: number;
+    signup_goal: number;
+    success_criteria: string[];
+    risks: string[];
+  }>;
+  landing_copy: Partial<LandingCopy>;
+  review: Partial<LaunchReview>;
+  signup_goal: number;
+  created_at: string;
+  updated_at: string;
+  published_at: string | null;
+  closed_at: string | null;
+  visits: number;
+  signups: number;
+  warnings: string[];
+}
+
+export interface LaunchMetrics {
+  visits: number;
+  signups: number;
+  conversion_rate: number | null;
+  signup_goal: number;
+  goal_progress: number | null;
+  messages: number;
+  unanswered_messages: number;
+  days_live: number;
+  by_day: { day: string; visits: number; signups: number }[];
+  by_source: { source: string; visits: number; signups: number; conversion_rate: number | null }[];
+}
+
+export interface Signup {
+  id: string;
+  email: string;
+  message: string;
+  source: string;
+  consented_at: string;
+  reply_status: "none" | "drafted" | "replied";
+  created_at: string;
+}
+
+export interface ContentDraft {
+  id: string;
+  launch_id: string;
+  signup_id: string | null;
+  kind: "launch_post" | "support_reply";
+  channel: string;
+  target: string;
+  title: string;
+  body: string;
+  notes: string;
+  link: string | null;
+  status: "draft" | "approved" | "posted" | "discarded";
+  posted_url: string | null;
+  created_at: string;
+  updated_at: string;
+  approved_at: string | null;
+  posted_at: string | null;
+  recipient: string | null;
+}

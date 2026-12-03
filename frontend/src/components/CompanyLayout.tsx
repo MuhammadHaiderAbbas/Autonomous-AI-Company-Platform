@@ -10,6 +10,7 @@ const TABS = [
   ["research", "Research"],
   ["decisions", "Decisions"],
   ["products", "Products"],
+  ["launch", "Launch"],
   ["finance", "Finance"],
   ["activity", "Activity"],
   ["settings", "Settings"],

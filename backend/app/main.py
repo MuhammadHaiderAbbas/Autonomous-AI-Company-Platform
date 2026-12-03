@@ -11,17 +11,20 @@ from pathlib import Path
 
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, Response
 from fastapi.staticfiles import StaticFiles
 from sqlalchemy import text
 
 from app import __version__
-from app.api import approvals, auth, builds, companies, events, system, workspace
+from app.api import approvals, auth, builds, companies, events, launches, public, system, workspace
 from app.config import get_settings
 from app.db import Scope, dispose_engine, new_session
 from app.orchestration.worker import notify_work
 
 log = logging.getLogger("acos")
+
+PUBLIC_PREFIX = "/api/v1/public/"
+PUBLIC_CORS = {"Access-Control-Allow-Origin": "*", "Cache-Control": "no-store"}
 
 
 async def check_database_role() -> None:
@@ -79,12 +82,27 @@ def create_app() -> FastAPI:
     @app.middleware("http")
     async def wake_worker(request: Request, call_next):
         response = await call_next(request)
-        if request.method in ("POST", "PUT", "PATCH", "DELETE") and response.status_code < 400:
+        if request.method in ("POST", "PUT", "PATCH", "DELETE") and response.status_code < 400 and \
+                not request.url.path.startswith(PUBLIC_PREFIX):
             notify_work()  # the owner may have started, resumed or approved work
         return response
 
+    @app.middleware("http")
+    async def public_cors(request: Request, call_next):
+        """Landing pages on any origin may call the public endpoints (no credentials are involved). This runs
+        outside the dashboard's CORS policy, which only allows the dashboard's own origins."""
+        if not request.url.path.startswith(PUBLIC_PREFIX):
+            return await call_next(request)
+        if request.method == "OPTIONS":
+            return Response(status_code=204, headers={**PUBLIC_CORS, "Access-Control-Allow-Methods": "POST",
+                                                      "Access-Control-Allow-Headers": "Content-Type",
+                                                      "Access-Control-Max-Age": "86400"})
+        response = await call_next(request)
+        response.headers.update(PUBLIC_CORS)
+        return response
+
     routers = (auth.router, companies.router, workspace.router, approvals.router, events.router, system.router,
-               builds.integrations, builds.builds)
+               builds.integrations, builds.builds, launches.router, public.router)
     for router in routers:
         app.include_router(router, prefix="/api/v1")
     if settings.static_dir:

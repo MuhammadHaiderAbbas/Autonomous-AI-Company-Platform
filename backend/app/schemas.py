@@ -57,6 +57,7 @@ class CompanySettingsIn(BaseModel):
     max_fix_attempts: int | None = Field(default=None, ge=0, le=10)
     max_tasks_per_build: int | None = Field(default=None, ge=10, le=500)
     auto_merge: bool | None = None
+    auto_publish_site: bool | None = None
 
     def as_dict(self) -> dict[str, Any]:
         return self.model_dump(exclude_none=True)
@@ -379,3 +380,99 @@ class BuildOut(ORM):
     updated_at: datetime
     completed_at: datetime | None
     pull_requests: list[PullRequestOut] = []
+
+
+# Launch phase ------------------------------------------------------------------------------------------
+
+
+class LaunchCreate(BaseModel):
+    product_id: uuid.UUID
+    contact_email: EmailStr = Field(description="Shown publicly on the landing page for privacy requests")
+    repo_name: str | None = Field(default=None, max_length=100, pattern=r"^[A-Za-z0-9._-]+$")
+    repo_owner: str | None = Field(default=None, max_length=100, pattern=r"^[A-Za-z0-9-]+$")
+    signup_goal: int | None = Field(default=None, ge=1, le=1_000_000)
+
+
+class LaunchUpdate(BaseModel):
+    signup_goal: int = Field(ge=1, le=1_000_000)
+
+
+class RevisionRequest(BaseModel):
+    note: str = Field(min_length=3, max_length=2000)
+
+
+class LaunchOut(ORM):
+    id: uuid.UUID
+    product_id: uuid.UUID
+    status: str
+    site_key: str
+    contact_email: str
+    api_base: str
+    requested_repo_name: str | None
+    repo_owner: str | None
+    repo_full_name: str | None
+    repo_url: str | None
+    site_url: str | None
+    pages_status: str | None
+    plan: dict[str, Any]
+    landing_copy: dict[str, Any]
+    review: dict[str, Any]
+    signup_goal: int
+    created_at: datetime
+    updated_at: datetime
+    published_at: datetime | None
+    closed_at: datetime | None
+    visits: int = 0
+    signups: int = 0
+    warnings: list[str] = []
+
+
+class SignupOut(ORM):
+    id: uuid.UUID
+    email: str
+    message: str
+    source: str
+    consented_at: datetime
+    reply_status: str
+    created_at: datetime
+
+
+class DraftOut(ORM):
+    id: uuid.UUID
+    launch_id: uuid.UUID
+    signup_id: uuid.UUID | None
+    kind: str
+    channel: str
+    target: str
+    title: str
+    body: str
+    notes: str
+    link: str | None
+    status: str
+    posted_url: str | None
+    created_at: datetime
+    updated_at: datetime
+    approved_at: datetime | None
+    posted_at: datetime | None
+    recipient: str | None = None
+
+
+class DraftUpdate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    title: str | None = Field(default=None, max_length=300)
+    body: str | None = Field(default=None, min_length=1, max_length=20_000)
+    status: Literal["draft", "approved", "posted", "discarded"] | None = None
+    posted_url: str | None = Field(default=None, max_length=2000, pattern=r"^https?://\S+$")
+
+
+class PublicSignup(BaseModel):
+    email: EmailStr
+    message: str = Field(default="", max_length=1000)
+    source: str = Field(default="", max_length=200)
+    consent: bool = False
+    website: str = Field(default="", max_length=500)  # honeypot: people never see or fill it
+
+
+class PublicVisit(BaseModel):
+    source: str = Field(default="", max_length=200)
+    path: str = Field(default="", max_length=300)

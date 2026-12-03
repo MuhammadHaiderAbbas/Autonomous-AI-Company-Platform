@@ -2,7 +2,7 @@
 
 Every session carries a *scope* in ``session.info["scope"]``. Whenever the session starts a
 transaction, the scope is written into transaction-local PostgreSQL settings
-(``app.user_id``, ``app.company_id``, ``app.system``). The row-level security policies created
+(``app.user_id``, ``app.company_id``, ``app.system``, ``app.site_key``). The row-level security policies created
 by the migrations read those settings, so a query can only see rows of the companies its
 scope allows, even if application code forgets a ``WHERE company_id = ...`` filter.
 """
@@ -21,7 +21,8 @@ from app.config import get_settings
 _SET_SCOPE_SQL = text(
     "SELECT set_config('app.user_id', :user_id, true), "
     "set_config('app.company_id', :company_id, true), "
-    "set_config('app.system', :system, true)"
+    "set_config('app.system', :system, true), "
+    "set_config('app.site_key', :site_key, true)"
 )
 
 
@@ -30,12 +31,15 @@ class Scope:
     user_id: uuid.UUID | None = None
     company_id: uuid.UUID | None = None
     system: bool = False
+    # A public landing-page request: may read only the launch with this key (see migration 0003).
+    site_key: str | None = None
 
     def params(self) -> dict[str, str]:
         return {
             "user_id": str(self.user_id) if self.user_id else "",
             "company_id": str(self.company_id) if self.company_id else "",
             "system": "on" if self.system else "off",
+            "site_key": self.site_key or "",
         }
 
 

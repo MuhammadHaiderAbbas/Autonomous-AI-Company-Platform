@@ -7,15 +7,19 @@ import type {
   Build,
   Company,
   CompanyOverview,
+  ContentDraft,
   CompanySummary,
   Decision,
   Department,
   FinanceReport,
   GitHubIntegration,
   GlobalOverview,
+  Launch,
+  LaunchMetrics,
   Message,
   Opportunity,
   Product,
+  Signup,
   Source,
   SystemStatus,
   Task,
@@ -62,6 +66,18 @@ export const useBuilds = (id: string) =>
     ...companyQuery<Build[]>(id, "/builds"),
     refetchInterval: (q) => (q.state.data?.some((b) => b.status === "planning" || b.status === "in_progress") ? 5000 : false),
   });
+const LAUNCH_ACTIVE = ["planning", "awaiting_approval", "publishing", "revising"];
+export const useLaunches = (id: string) =>
+  useQuery({
+    ...companyQuery<Launch[]>(id, "/launches"),
+    refetchInterval: (q) => (q.state.data?.some((l) => LAUNCH_ACTIVE.includes(l.status)) ? 4000 : 30000),
+  });
+export const useLaunchMetrics = (id: string, launchId: string, days = 30) =>
+  useQuery({ ...companyQuery<LaunchMetrics>(id, `/launches/${launchId}/metrics?days=${days}`), refetchInterval: 30000 });
+export const useSignups = (id: string, launchId: string) =>
+  useQuery({ ...companyQuery<Signup[]>(id, `/launches/${launchId}/signups`), refetchInterval: 30000 });
+export const useDrafts = (id: string, launchId: string, poll: boolean) =>
+  useQuery({ ...companyQuery<ContentDraft[]>(id, `/launches/${launchId}/drafts`), refetchInterval: poll ? 4000 : false });
 export const useCompanyApprovals = (id: string) => useQuery(companyQuery<Approval[]>(id, "/approvals"));
 export const useFinance = (id: string) => useQuery(companyQuery<FinanceReport>(id, "/finance"));
 export const useMessages = (id: string) => useQuery(companyQuery<Message[]>(id, "/messages"));

@@ -1,4 +1,4 @@
-# ACOS architecture (v0.2.0)
+# ACOS architecture (v0.3.0)
 
 ## Components
 
@@ -12,7 +12,10 @@
  PostgreSQL  ◄────────── Worker(s) ──► AI gateway ──► Anthropic / OpenAI / OpenAI-compatible / Ollama / simulation
   (RLS, audit log,           │
    task queue)               ├──────► Research sources (Hacker News, GitHub, Stack Exchange)
-                             └──────► GitHub API: product repositories, pull requests, CI results (GitHub Actions)
+                             └──────► GitHub API: product repositories, pull requests, CI results (GitHub Actions),
+                                      landing-page repositories and GitHub Pages
+
+ Visitors ──► Landing page (GitHub Pages, static) ──► API public endpoints: waitlist signup, visit count
 ```
 
 In the single-service deployment (root `Dockerfile`) the API also serves the built dashboard (`STATIC_DIR`) and runs
@@ -30,8 +33,10 @@ the worker in-process (`RUN_WORKER_IN_API=true`).
 - **Research client** (`backend/app/research`): fetches public market signals and records each one as a source the
   agents may cite.
 - **Build layer** (`backend/app/build`): a small GitHub REST client (repositories, Git Data API commits, pull
-  requests, check runs, job logs, merges), the repository scaffold and CI templates, and validation of agents'
+  requests, check runs, job logs, merges, Pages), the repository scaffold and CI templates, and validation of agents'
   change sets.
+- **Launch layer** (`backend/app/launch`): the landing-page template (`site.py`), the guards for the public
+  endpoints (`guard.py`: rate limits, source normalisation) and launch metrics (`metrics.py`).
 
 ## Data model
 
@@ -52,6 +57,10 @@ the worker in-process (`RUN_WORKER_IN_API=true`).
 | `integrations` | Per-owner credentials (the GitHub token, AES-256-GCM encrypted, bound to the owner) |
 | `builds` | One build of a product: repository, stack, plan (work items and their status) |
 | `pull_requests` | One row per work item's pull request: branch, head commit, CI status and log excerpt, review, fix attempts |
+| `launches` | One launch of a product: status, public site key, landing-page repository and URL, plan, copy, latest review, signup goal |
+| `waitlist_signups` | Email, optional message, source, the consent text shown and when it was given, reply status |
+| `page_views` | Anonymous daily visit counts per launch and source (no per-visit rows) |
+| `content_drafts` | Launch posts and support replies for the owner to edit and send: channel, text, tracked link, status, posted URL |
 | `worker_heartbeats` | Worker liveness |
 
 ## Tenant isolation
@@ -127,6 +136,44 @@ build.plan ─► code.implement ─► code.ci ─┬─ passed ─► code.rev
   commit's real tests as its CI, so the test suite proves that the pipeline, and the simulated agents' code, pass
   the generated CI.
 
+## Launch phase
+
+```
+launch.plan ─► launch.copy ─► owner approval ─► site.deploy ─► site.check ─┬─ first publish ─► marketing.drafts ─► idle
+                   ▲          (or auto-publish)                  (defers    └─ revision ─────────────────────────► idle
+                   │                                              while Pages builds)
+                   └── owner asks for a revision (or rejects the page with a note)
+
+owner-triggered, one task each:  support.reply (drafts replies)   launch.review (assesses the numbers)
+```
+
+| Task | Agent | What happens |
+| --- | --- | --- |
+| `launch.plan` | Growth director | Positioning, audience, 2–5 channels and 30-day visit and signup targets, from the product spec and its research evidence. Creates the growth team on first use. |
+| `launch.copy` | Growth director | Structured landing-page copy (headline, problem, benefits, steps, FAQ, call to action, accent colour), with explicit rules against invented testimonials, numbers or logos. A revision gets the current copy and the owner's note. |
+| `site.deploy` | (no model) | Creates the public site repository on first publish, commits the rendered files in one commit and enables GitHub Pages from `main` (or requests a rebuild). |
+| `site.check` | (no model) | Polls the latest Pages build for the commit and *defers* while it builds; a failed build or a timeout (`PAGES_TIMEOUT_MINUTES`) fails the task, which escalates to the owner. |
+| `marketing.drafts` | Growth director | One draft per planned channel. The platform adds a tracked link (`?utm_source=hn`, `?utm_source=reddit`…) to each. |
+| `support.reply` | Support specialist | Drafts replies to unanswered waitlist messages. The model sees the messages as untrusted data under references (M1, M2…), never the email addresses; the platform maps replies back. |
+| `launch.review` | Growth director | Assesses the recorded numbers and recommends keep promoting, revise the page, build the app or stop. `build_app` is downgraded to keep promoting unless signups have reached the owner's goal. |
+
+- **The landing page is a fixed template.** Agents provide text only; every field is HTML-escaped and length-limited.
+  The page has a strict Content Security Policy (`script-src 'self'`, `connect-src` limited to the ACOS API), no
+  cookies, no third-party requests and a privacy notice naming the owner's contact email.
+- **Public endpoints** (`/api/v1/public/sites/{site_key}/signup` and `/visit`) are the only unauthenticated writes.
+  The site key is random (about 190 bits). Each request opens a transaction scoped by `app.site_key`, under which an
+  RLS policy (`launches_public_read`) exposes only that launch; the write then happens in its company's scope.
+  Bodies are JSON sent as `text/plain`, so browsers send simple cross-origin requests without a preflight, and the
+  response allows any origin but no credentials. Requests are size-capped (8 KB), rate limited per visitor (by a
+  hashed address, never stored) and per page, and checked with a honeypot. Duplicate signups get the same answer as
+  new ones. Closed launches answer 410.
+- **Visits** are stored only as `(launch, day, source)` counters, capped at 40 sources per day. The page skips
+  counting when the browser sends Global Privacy Control or Do Not Track.
+- **Owner actions** (revise, draft replies, review) start one task with a fresh `cycle_id`; they wait until the
+  company is idle and has no pending approvals.
+- **Closing** a launch cancels its queued tasks and pending approvals and makes the public endpoints answer 410. The
+  site repository and page stay on GitHub for the owner to archive.
+
 ## Evidence and scoring
 
 1. The research handler fetches sources and gives them to the research director as `S1…Sn`.
@@ -182,16 +229,29 @@ The ratings themselves still come from a model, which is why the evidence rules 
 | Agent tasks tamper with credentials | Integration rows are readable from a company's scope (the worker) but only the owner's own scope can insert, update or delete them (separate RLS policies) |
 | Code written by agents runs on the platform | It never does: it runs only in GitHub Actions in the product's repository |
 | A public deployment is claimed by a stranger before the owner signs up | `REGISTRATION_CODE` (set in the Render blueprint) is required to create an account; registration closes after the first owner |
+| Spam or abuse through the public waitlist endpoints | Unguessable site keys, per-visitor and per-page rate limits, an 8 KB body cap, a honeypot field, server-side validation, and RLS limiting each request to one launch |
+| An agent (or prompt injection in a waitlist message) injects script into the landing page or leaks signups | Copy is escaped into a fixed template with a strict CSP; waitlist messages reach the model as delimited untrusted data without email addresses; drafts are never sent automatically |
+| Visitors are tracked without consent | No cookies or per-visit records; visits are aggregate counters; GPC and Do Not Track are honoured; signups record the exact consent text shown |
 
-## Known limitations in v0.2
+## Known limitations in v0.3
 
 - **Audit-log immutability depends on the table owner.** The app role owns the tables (it runs migrations), and a
   table owner can drop triggers. For stronger guarantees, run migrations as a separate owner role and give the app
   role only DML rights.
 - **Research uses public developer communities only.** These signals are indirect: willingness to pay is never
   verified. Treat selected opportunities as hypotheses.
-- **Products are built but not deployed.** The build ends with merged, tested code in the product's repository;
-  deploying it (with approval) is the next phase.
+- **Products are built but not deployed.** The build ends with merged, tested code in the product's repository, and
+  the launch phase measures demand with a landing page. Deploying the app itself (with approval, once the waitlist
+  reaches its goal) is the next phase.
+- **Rate limits are per process.** The public endpoints' limits live in memory, which suits the single-service
+  deployment. Several API instances would each apply their own limits.
+- **Launch posts are drafts.** ACOS never posts to social networks or sends email; the owner does, and marks each
+  draft posted.
+- **Visit counts are a lower bound** (privacy opt-outs and blocked scripts are not counted) and are not deduplicated
+  per visitor.
+- **GitHub Pages was tested against the fake GitHub.** The Pages endpoints follow GitHub's documented REST API. Run a
+  first launch on a test product to confirm the token's Pages permission; GitHub Pages on a free account requires
+  the site repository to be public.
 - **One pull request at a time.** Work items are implemented in order; there is no parallel work within a company.
 - **Two stacks.** Generated repositories use Python with pytest or Node with `node --test`.
 - **The GitHub integration was tested against an in-memory fake** that mirrors the documented REST API, plus unit
@@ -209,5 +269,6 @@ The ratings themselves still come from a model, which is why the evidence rules 
 | Redis + Celery task queue | PostgreSQL queue (`SKIP LOCKED`) | One less service to host and pay for on a £0–100 budget; transactions cover task results and follow-ups atomically |
 | LangGraph agent graphs | Explicit handlers and a fixed pipeline | Easier to audit and test; limits and evidence rules are enforced in plain code. Graph-style flows can be added once agents build products |
 | pgvector memory | Not yet | Not needed yet; planned with per-company memory |
-| Agents build and launch products | Build via pull requests and CI; no launch yet | All code runs in GitHub Actions rather than on the platform, so no sandbox is needed on a free host; launching needs deploy approvals and is the next phase |
+| Agents build and launch products | Build via pull requests and CI; launch with a landing page and waitlist first | All code runs in GitHub Actions rather than on the platform, so no sandbox is needed on a free host. A static landing page on GitHub Pages costs nothing and measures real demand before anything is hosted |
+| Marketing and support agents act on external channels | Agents draft; the owner posts and sends | No paid APIs or account credentials for social networks are needed, and nothing goes out under the owner's name without them |
 | Revenue dashboards | Spend only; revenue shown as £0 | The platform reports real figures only, and there are no payment integrations yet |

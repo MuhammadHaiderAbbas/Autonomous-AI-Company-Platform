@@ -8,6 +8,10 @@ Repositories, blobs, trees, commits, refs and pull requests are kept in memory. 
 the first status poll reports "in_progress"; the next one reports the result of really running the repository's
 tests (``pytest`` for Python repositories) on the commit's files. ``state.fail_runs`` forces the next N pull
 request CI runs to fail, to exercise the fix loop.
+
+GitHub Pages is simulated too: enabling Pages publishes the branch, the first build-status poll for a new commit
+reports "building" and the next "built". Published sites are served at ``/pages-site/<owner>/<repo>/`` (no token
+needed), so a browser can load a landing page and submit its waitlist form.
 """
 
 from __future__ import annotations
@@ -26,7 +30,7 @@ from pathlib import Path
 from typing import Any
 
 from fastapi import FastAPI, Request
-from fastapi.responses import JSONResponse, PlainTextResponse
+from fastapi.responses import JSONResponse, PlainTextResponse, Response
 
 VALID_PREFIX = "ghp_test"
 
@@ -39,6 +43,7 @@ class Repo:
     description: str
     refs: dict[str, str] = field(default_factory=dict)
     pulls: dict[int, dict[str, Any]] = field(default_factory=dict)
+    pages: dict[str, Any] | None = None  # {"branch": ..., "polls": {commit: n}}
 
     @property
     def full_name(self) -> str:
@@ -58,6 +63,9 @@ class State:
     ci: dict[str, dict[str, Any]] = field(default_factory=dict)  # commit sha -> {polls, conclusion, log, id}
     ids: itertools.count = field(default_factory=lambda: itertools.count(1000))
     requests: list[str] = field(default_factory=list)
+    # Where published Pages sites live; {owner} and {repo} are filled in.
+    pages_url: str = "https://{owner}.github.example/{repo}/"
+    pages_error: str | None = None  # set to make the next Pages build fail with this message
 
     # --- helpers ----------------------------------------------------------------------------------
 
@@ -117,6 +125,8 @@ def create_app(state: State | None = None) -> FastAPI:
     @app.middleware("http")
     async def auth(request: Request, call_next):
         state.requests.append(f"{request.method} {request.url.path}")
+        if request.url.path.startswith("/pages-site/"):
+            return await call_next(request)
         header = request.headers.get("authorization", "")
         if not header.startswith(f"Bearer {VALID_PREFIX}"):
             return error(401, "Bad credentials")
@@ -352,6 +362,70 @@ def create_app(state: State | None = None) -> FastAPI:
             {"id": run["id"], "name": "test", "status": "completed", "conclusion": run["conclusion"],
              "html_url": url}]}
 
+    def pages_json(repo: Repo) -> dict:
+        url = state.pages_url.format(owner=repo.owner.lower(), repo=repo.name)
+        head = repo.refs.get(repo.pages["branch"])
+        polls = repo.pages["polls"].get(head, 0)
+        return {"url": f"/repos/{repo.full_name}/pages", "html_url": url, "build_type": "legacy",
+                "status": "built" if polls >= 2 else "building",
+                "source": {"branch": repo.pages["branch"], "path": "/"}, "public": True}
+
+    @app.post("/repos/{owner}/{name}/pages")
+    async def enable_pages(owner: str, name: str, request: Request):
+        repo = repo_or_404(owner, name)
+        if isinstance(repo, JSONResponse):
+            return repo
+        if repo.private:
+            return error(422, "Your current plan does not support GitHub Pages for this repository.")
+        if repo.pages is not None:
+            return error(409, "GitHub Pages is already enabled.")
+        body = await request.json()
+        repo.pages = {"branch": body["source"]["branch"], "polls": {}}
+        return JSONResponse(pages_json(repo), status_code=201)
+
+    @app.get("/repos/{owner}/{name}/pages")
+    async def get_pages(owner: str, name: str):
+        repo = repo_or_404(owner, name)
+        if isinstance(repo, JSONResponse):
+            return repo
+        return pages_json(repo) if repo.pages is not None else error(404, "Not Found")
+
+    @app.post("/repos/{owner}/{name}/pages/builds")
+    async def request_pages_build(owner: str, name: str):
+        repo = repo_or_404(owner, name)
+        if isinstance(repo, JSONResponse):
+            return repo
+        if repo.pages is None:
+            return error(404, "Not Found")
+        return JSONResponse({"url": f"/repos/{repo.full_name}/pages/builds/latest", "status": "queued"},
+                            status_code=201)
+
+    @app.get("/repos/{owner}/{name}/pages/builds/latest")
+    async def latest_pages_build(owner: str, name: str):
+        repo = repo_or_404(owner, name)
+        if isinstance(repo, JSONResponse):
+            return repo
+        if repo.pages is None:
+            return error(404, "Not Found")
+        head = repo.refs.get(repo.pages["branch"])
+        polls = repo.pages["polls"][head] = repo.pages["polls"].get(head, 0) + 1
+        if state.pages_error and polls >= 2:
+            return {"status": "errored", "error": {"message": state.pages_error}, "commit": head}
+        return {"status": "built" if polls >= 2 else "building", "error": {"message": None}, "commit": head}
+
+    @app.get("/pages-site/{owner}/{name}/{path:path}")
+    async def pages_site(owner: str, name: str, path: str):
+        repo = state.repos.get(f"{owner}/{name}".lower())
+        if repo is None or repo.pages is None:
+            return PlainTextResponse("404: no Pages site here", status_code=404)
+        files = state.files(repo.refs[repo.pages["branch"]])
+        data = files.get(path or "index.html")
+        if data is None:
+            return PlainTextResponse("404: not found", status_code=404)
+        types = {".html": "text/html; charset=utf-8", ".css": "text/css", ".js": "text/javascript"}
+        kind = next((t for ext, t in types.items() if (path or "index.html").endswith(ext)), "text/plain")
+        return Response(data, media_type=kind)
+
     @app.get("/repos/{owner}/{name}/actions/jobs/{job_id}/logs")
     async def job_logs(owner: str, name: str, job_id: int):
         run = next((r for r in state.ci.values() if r["id"] == job_id), None)
@@ -367,7 +441,8 @@ def main() -> None:
     parser.add_argument("--port", type=int, default=8765)
     args = parser.parse_args()
     print(f"Fake GitHub on http://127.0.0.1:{args.port} - use any token starting with '{VALID_PREFIX}'")
-    uvicorn.run(create_app(), host="127.0.0.1", port=args.port)
+    state = State(pages_url=f"http://127.0.0.1:{args.port}/pages-site/{{owner}}/{{repo}}/")
+    uvicorn.run(create_app(state), host="127.0.0.1", port=args.port)
 
 
 if __name__ == "__main__":

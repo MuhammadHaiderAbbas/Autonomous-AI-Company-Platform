@@ -14,6 +14,7 @@ const FINE_GRAINED = [
   ["Workflows", "Read and write", "add the CI workflow when a repository is created"],
   ["Checks", "Read-only", "read CI results"],
   ["Actions", "Read-only", "read CI logs so agents can fix failures"],
+  ["Pages", "Read and write", "publish each product's landing page with GitHub Pages"],
 ] as const;
 
 export default function Integrations() {

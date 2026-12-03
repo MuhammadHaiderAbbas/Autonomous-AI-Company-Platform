@@ -1,5 +1,5 @@
 import { Link } from "react-router";
-import { Check, Pause, Play, RotateCcw } from "lucide-react";
+import { Check, Pause, Play, Rocket, RotateCcw } from "lucide-react";
 import { api } from "../../lib/api";
 import { useAction, useCompanyApprovals, useCompanyOverview } from "../../lib/queries";
 import { compact, humanize, isSimulated, money, stripSim } from "../../lib/format";
@@ -10,7 +10,8 @@ import ActivityFeed from "../../components/ActivityFeed";
 import DecisionCard from "../../components/DecisionCard";
 import ApprovalCard from "../../components/ApprovalCard";
 
-const STAGES = ["founding", "planning", "research", "product_definition", "build_ready", "building", "built"];
+const STAGES = ["founding", "planning", "research", "product_definition", "build_ready", "building", "built", "launching", "launched"];
+const LATER = ["build_ready", "built", "launching", "launched"];
 
 function StageStepper({ stage }: { stage: string }) {
   const current = Math.max(0, STAGES.indexOf(stage));
@@ -59,10 +60,16 @@ export default function CompanyOverview() {
             {c.description && <p className="mt-1 text-sm text-slate-500">{c.description}</p>}
           </div>
           <div className="flex gap-2">
+            {c.status === "idle" && c.stage === "built" && (
+              <Link to={`/companies/${c.id}/launch`}
+                className="inline-flex items-center gap-2 rounded-lg bg-slate-800 px-3 py-1.5 text-sm font-medium text-slate-100 ring-1 ring-inset ring-slate-700 hover:bg-slate-700">
+                <Rocket className="size-4" /> Launch it
+              </Link>
+            )}
             {c.status === "idle" && (
               <Button onClick={() => control.mutate("start")} busy={control.isPending}>
-                {c.stage === "build_ready" || c.stage === "built" ? <RotateCcw className="size-4" /> : <Play className="size-4" />}
-                {c.stage === "build_ready" || c.stage === "built" ? "Start next research cycle" : "Start"}
+                {LATER.includes(c.stage) ? <RotateCcw className="size-4" /> : <Play className="size-4" />}
+                {LATER.includes(c.stage) ? "Start next research cycle" : "Start"}
               </Button>
             )}
             {c.status === "running" && (

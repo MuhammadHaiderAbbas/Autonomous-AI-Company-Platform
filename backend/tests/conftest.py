@@ -19,6 +19,7 @@ os.environ["RESEARCH_PROVIDERS"] = "hackernews,github,stackexchange"
 os.environ["TASK_RETRY_BACKOFF_SECONDS"] = "0"
 os.environ["ANTHROPIC_API_KEY"] = ""
 os.environ["CI_POLL_SECONDS"] = "0"
+os.environ["PAGES_POLL_SECONDS"] = "0"
 os.environ["GITHUB_API_URL"] = "http://fake-github.test"
 os.environ["SECRETS_KEY"] = "test-secrets-key"
 

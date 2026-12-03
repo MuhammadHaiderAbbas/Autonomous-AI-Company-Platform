@@ -186,6 +186,11 @@ async def resolve_approval(
                                       f"Fix PR #{pr.number} (owner granted more attempts)",
                                       reason=reason, feedback=note or "")
         _resume(company)
+    elif approval.action_type == "publish_site":
+        from app.orchestration.launch import resolve_publish
+
+        await resolve_publish(session, approval, company, user_id, approve, note)
+        _resume(company)
     elif approval.action_type == "merge_pull_request":
         pr = await _build_pr(session, payload)
         if approve:

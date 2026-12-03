@@ -65,6 +65,13 @@ class Settings(BaseSettings):
     max_file_bytes: int = 100_000
     repo_context_chars: int = 60_000
 
+    # Launch phase: landing pages on GitHub Pages send waitlist signups and visits to this instance's public API.
+    # The address the internet reaches this instance at (Render sets RENDER_EXTERNAL_URL). Empty: the address the
+    # owner's browser used when starting the launch.
+    public_url: str = Field(default="", validation_alias=AliasChoices("PUBLIC_URL", "RENDER_EXTERNAL_URL"))
+    pages_poll_seconds: float = 20
+    pages_timeout_minutes: float = 15
+
     # Serving the built dashboard from the API (single-service deployments). Empty: API only.
     static_dir: str = ""
     # The deployed commit, shown by /health (Render sets RENDER_GIT_COMMIT for Git-backed services).
@@ -92,6 +99,7 @@ class Settings(BaseSettings):
             "max_fix_attempts": 3,
             "max_tasks_per_build": 80,
             "auto_merge": False,
+            "auto_publish_site": False,
         }
     )
 

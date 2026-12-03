@@ -3,20 +3,26 @@
 ACOS is a web platform where teams of AI agents run software companies. Each company has an AI CEO and directors.
 They research IT markets from live sources, pick the best-evidenced opportunity, turn it into a product specification
 and architecture, and then **build it**: coding agents write the product in its own GitHub repository, one tested pull
-request at a time. You watch everything from one dashboard and step in only when they reach the limits you set.
+request at a time. Then a growth team **launches it**: a landing page with a waitlist on GitHub Pages, launch posts and
+replies drafted for you to send, and real visit and signup numbers. You watch everything from one dashboard and step in
+only when they reach the limits you set.
 
 ![Company overview](docs/screenshots/company.png)
 
-**Version 0.2.0** adds the build phase to the v0.1 foundation:
+**Version 0.3.0** adds the launch phase:
 
 - Owner login; multiple companies, each fully isolated from the others.
 - A gateway that works with several AI providers.
 - A founding team that plans, delegates, researches, decides and reports.
-- **New:** coding agents that build the chosen product in a GitHub repository through pull requests, with CI as the
-  gate, a code review by the CTO and your approval before each merge.
-- **New:** free hosting from this repository (Render + Neon), deployed by GitHub Actions after CI passes.
+- Coding agents that build the chosen product in a GitHub repository through pull requests, with CI as the gate, a
+  code review by the CTO and your approval before each merge.
+- Free hosting from this repository (Render + Neon), deployed by GitHub Actions after CI passes.
+- **New:** a growth team that publishes a landing page with a waitlist for each built product on GitHub Pages (free),
+  counts visits and signups without cookies, and drafts launch posts and replies to waitlist messages for you to edit
+  and send yourself.
 
-Deploying the products themselves, marketing and payments are later phases (see [Roadmap](#roadmap)).
+Hosting the product apps themselves (once a waitlist proves demand) and payments are later phases (see
+[Roadmap](#roadmap)).
 
 ## What it does
 
@@ -55,6 +61,31 @@ tests cannot be faked. Nothing is built or executed on the ACOS server: all code
 
 ![Build in progress](docs/screenshots/build.png)
 
+### Launching the product
+
+When a product is built, open **Launch** (the company overview links to it). You give a contact email for the page's
+privacy notice; everything else is the agents' work:
+
+1. **Nova (Growth Director)** writes a launch plan: positioning, audience, channels and 30-day targets for visits and
+   signups.
+2. Nova writes the landing page copy. The platform renders it into a fixed, accessible template: the copy is always
+   escaped, the page runs one small first-party script, sets no cookies and has a privacy notice.
+3. **You** check the preview and approve it (or reject with a note to have it rewritten). Auto-publish can be turned on
+   in Settings.
+4. The platform creates a **separate public repository** that holds only the landing page (the product's code stays
+   private) and publishes it with **GitHub Pages**, then waits until GitHub reports the build as live.
+5. Nova drafts **launch posts** for the planned channels (Hacker News, Reddit, LinkedIn, X, Product Hunt and others),
+   each with a tracked link. Nothing is posted for you: you edit, copy, post, and mark each draft posted.
+6. Signups and visits arrive back in ACOS. **Echo (Support Specialist)** drafts replies to waitlist messages; you send
+   them from your own email. **Review results** asks Nova to assess the numbers and recommend what to do next.
+
+The decision to build and host the real app waits for real demand: a review can only recommend it once the waitlist
+reaches the signup goal you set.
+
+![Launch results](docs/screenshots/launch.png)
+
+![A published landing page (simulation mode)](docs/screenshots/landing-page.png)
+
 ![Research and evidence](docs/screenshots/research.png)
 
 ### Autonomy within limits
@@ -78,6 +109,8 @@ When a limit is reached, the company **pauses and asks you** through an approval
 | No opportunity meets the evidence bar | The company pauses instead of picking a weak idea | Two more research rounds run |
 | A pull request passed CI and review | The build waits for you (unless auto-merge is on) | It is merged and the next item starts; reject with a note to send it back |
 | A pull request still fails after its fix attempts | The build pauses | The engineer gets more attempts, with your note as guidance |
+| A landing page (or a revision) is ready | It waits for you (unless auto-publish is on) | It is published on GitHub Pages; reject with a note to have it rewritten |
+| GitHub Pages fails to publish | The launch pauses | Publishing is retried |
 
 Agents never see or set their own budget, and the platform enforces the limits itself, not the agents' prompts.
 
@@ -85,6 +118,9 @@ Agents never see or set their own budget, and the platform enforces the limits i
 
 - **AI spend** is recorded per call from real token usage.
 - **Revenue** is always £0: there are no payment integrations yet, and the platform never invents figures.
+- **Visits and signups** are counted by ACOS itself from the landing page, never reported by an agent. Visits are a
+  lower bound: they are not counted for browsers that send Do Not Track or Global Privacy Control. Landing pages are
+  told never to invent testimonials, user counts or logos.
 - In **simulation mode**, agents produce clearly labelled `Simulated` output at no cost. Simulation is the default
   until you configure an AI provider. Research sources are still fetched live.
 
@@ -232,7 +268,9 @@ uv run python -m tests.fake_github --port 8765
 ```
 
 Then start the API and the worker with `GITHUB_API_URL=http://127.0.0.1:8765` set in both terminals, and connect any
-token starting with `ghp_test` under **Integrations**.
+token starting with `ghp_test` under **Integrations**. The fake also stands in for GitHub Pages: published landing
+pages are served at `http://127.0.0.1:8765/pages-site/<owner>/<repo>/`, and their waitlist forms post to your local
+API, so you can try a whole launch offline.
 
 ```bash
 cd backend
@@ -287,6 +325,8 @@ of port 8080.
 **Production settings**
 
 - `ENVIRONMENT=production`
+- `PUBLIC_URL`: the public HTTPS address of ACOS (on Render, `RENDER_EXTERNAL_URL` is used automatically). Landing
+  pages send waitlist signups to it, so it must be reachable from the internet.
 - Strong random `JWT_SECRET` and `SECRETS_KEY`
 - `ALLOW_REGISTRATION=false`, and `REGISTRATION_CODE` if the URL is public before you create your account
 - HTTPS
@@ -314,6 +354,14 @@ of port 8080.
     file-count limits.
   - CI results are read by the platform from GitHub, merges need CI, the CTO's review and (by default) your
     approval, and all code runs in GitHub Actions, never on the ACOS server.
+- **Public landing-page endpoints are narrow.**
+  - The only unauthenticated writes are a waitlist signup and an anonymous visit count. A request names its landing
+    page by an unguessable key, and a database policy lets it read only that one launch.
+  - Requests are rate limited per visitor and per page, capped at 8 KB, and filtered with a honeypot field. Replies
+    never reveal whether an address is already on the list.
+  - Visits are stored only as daily counts per source; no IP addresses, cookies or user agents are kept.
+  - Signup emails are never sent to AI models (the support agent sees messages only) or written to the audit log.
+    You can export the list as CSV or delete an address on request.
 - Passwords are hashed with Argon2; sessions use signed JWTs.
 
 See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the design, the threat model and the known limitations.
@@ -324,11 +372,12 @@ See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the design, the threat mode
 backend/              FastAPI API, worker, orchestration, AI gateway (Python, uv)
   app/api/            HTTP endpoints
   app/ai/             AI gateway, providers (anthropic, openai, ollama, mock), pricing
-  app/orchestration/  task engine, agent handlers (research cycle and build), company lifecycle, worker
+  app/orchestration/  task engine, agent handlers (research, build, launch), company lifecycle, worker
   app/build/          GitHub client, repository scaffold and CI templates, change validation
+  app/launch/         landing-page template, public endpoint guards, launch metrics
   app/research/       live research sources
   migrations/         Alembic migrations (schema, RLS policies, audit triggers)
-  tests/              isolation, lifecycle, build, gateway and provider tests; fake_github.py
+  tests/              isolation, lifecycle, build, launch, gateway and provider tests; fake_github.py
 frontend/             React dashboard (Vite, TypeScript, Tailwind)
 deploy/               database init script for Docker
 docs/                 architecture notes, deployment guide and screenshots
@@ -340,8 +389,11 @@ render.yaml           Render blueprint
 
 1. ~~**Build:** coding agents that open pull requests against a product repository, with CI as the gate and owner
    approval before merges.~~ Done in v0.2.
-2. **Launch:** deploy each built product (with owner approval), landing pages, analytics, marketing and support
-   agents, all within the approval limits.
-3. **Revenue:** payment integrations (e.g. Stripe), with revenue recorded only from verified payment events.
-4. **Memory and tools:** vector memory per company, more research sources, per-agent tool permissions.
-5. **Scale:** a separate migration-owner database role, rate limits, and multiple workers per company.
+2. ~~**Launch:** landing pages with a waitlist, privacy-friendly analytics, and marketing and support agents that
+   draft for the owner.~~ Done in v0.3.
+3. **Ship the app:** once a waitlist reaches its goal, deploy the product itself (with owner approval) and invite the
+   waitlist.
+4. **Revenue:** payment integrations (e.g. Stripe), with revenue recorded only from verified payment events.
+5. **Memory and tools:** vector memory per company, more research sources, per-agent tool permissions.
+6. **Scale:** a separate migration-owner database role, shared rate limits across instances, and multiple workers
+   per company.

@@ -1,6 +1,6 @@
 """Task handlers: what each kind of task does.
 
-The research cycle (the build phase is in build.py):
+The research cycle (the build phase is in build.py, the launch phase in launch.py):
 
     ceo.plan → research.discover → ceo.evaluate ─┬→ product.spec → cto.architecture → finance.review → ceo.review
                        ↑                         │
@@ -38,6 +38,7 @@ from app.orchestration.engine import (
     find_agent,
     send_message,
 )
+from app.orchestration.launch import launch_kinds as _launch_kinds
 from app.orchestration.scoring import qualify, weighted_score
 from app.research.sources import ResearchError
 
@@ -597,5 +598,6 @@ TASK_KINDS: dict[str, TaskKind] = {
         TaskKind("ceo.review", "ceo", "Report the cycle's results to the owner.", ceo_review,
                  ["Achievements and open risks listed", "Next objective proposed"]),
         *_build_kinds(TaskKind),
+        *_launch_kinds(TaskKind),
     ]
 }

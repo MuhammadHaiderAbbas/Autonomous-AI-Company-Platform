@@ -3,11 +3,11 @@
 from __future__ import annotations
 
 import uuid
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from decimal import Decimal
 from typing import Any
 
-from sqlalchemy import BigInteger, Boolean, DateTime, ForeignKey, Integer, Numeric, String, Text, func
+from sqlalchemy import BigInteger, Boolean, Date, DateTime, ForeignKey, Integer, Numeric, String, Text, func
 from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
@@ -330,3 +330,79 @@ class PullRequest(Base):
         DateTime(timezone=True), server_default=func.now(), onupdate=_utcnow
     )
     merged_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class Launch(Base):
+    __tablename__ = "launches"
+    id: Mapped[uuid.UUID] = _uuid_pk()
+    company_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("companies.id"))
+    product_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True))
+    cycle_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
+    status: Mapped[str] = mapped_column(String(30), server_default="planning")
+    site_key: Mapped[str] = mapped_column(String(64))
+    contact_email: Mapped[str] = mapped_column(String(255))
+    api_base: Mapped[str] = mapped_column(Text)
+    requested_repo_name: Mapped[str | None] = mapped_column(String(100))
+    repo_owner: Mapped[str | None] = mapped_column(String(100))
+    repo_full_name: Mapped[str | None] = mapped_column(String(255))
+    repo_url: Mapped[str | None] = mapped_column(Text)
+    site_url: Mapped[str | None] = mapped_column(Text)
+    site_commit: Mapped[str | None] = mapped_column(String(64))
+    pages_status: Mapped[str | None] = mapped_column(String(30))
+    plan: Mapped[dict[str, Any]] = mapped_column(JSONB, server_default="{}")
+    landing_copy: Mapped[dict[str, Any]] = mapped_column(JSONB, server_default="{}")
+    review: Mapped[dict[str, Any]] = mapped_column(JSONB, server_default="{}")
+    signup_goal: Mapped[int] = mapped_column(Integer, server_default="50")
+    created_at: Mapped[datetime] = _created()
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), onupdate=_utcnow
+    )
+    published_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    closed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class WaitlistSignup(Base):
+    __tablename__ = "waitlist_signups"
+    id: Mapped[uuid.UUID] = _uuid_pk()
+    company_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("companies.id"))
+    launch_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True))
+    email: Mapped[str] = mapped_column(String(254))
+    message: Mapped[str] = mapped_column(Text, server_default="")
+    source: Mapped[str] = mapped_column(String(60), server_default="direct")
+    consent_text: Mapped[str] = mapped_column(Text)
+    consented_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    reply_status: Mapped[str] = mapped_column(String(20), server_default="none")
+    created_at: Mapped[datetime] = _created()
+
+
+class PageView(Base):
+    __tablename__ = "page_views"
+    company_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("companies.id"))
+    launch_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True)
+    day: Mapped[date] = mapped_column(Date, primary_key=True)
+    source: Mapped[str] = mapped_column(String(60), primary_key=True)
+    views: Mapped[int] = mapped_column(Integer, server_default="0")
+
+
+class ContentDraft(Base):
+    __tablename__ = "content_drafts"
+    id: Mapped[uuid.UUID] = _uuid_pk()
+    company_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("companies.id"))
+    launch_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True))
+    signup_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
+    kind: Mapped[str] = mapped_column(String(30))
+    channel: Mapped[str] = mapped_column(String(30))
+    target: Mapped[str] = mapped_column(String(255), server_default="")
+    title: Mapped[str] = mapped_column(String(300), server_default="")
+    body: Mapped[str] = mapped_column(Text)
+    notes: Mapped[str] = mapped_column(Text, server_default="")
+    link: Mapped[str | None] = mapped_column(Text)
+    status: Mapped[str] = mapped_column(String(20), server_default="draft")
+    posted_url: Mapped[str | None] = mapped_column(Text)
+    created_by_agent_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
+    created_at: Mapped[datetime] = _created()
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), onupdate=_utcnow
+    )
+    approved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    posted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

@@ -297,3 +297,91 @@ class MockProvider:
             issues=[o.ReviewIssue(severity="minor", file="README.md",
                                   description=SIM + "Simulated review: no real analysis was performed.")],
         )
+
+    # --- launch phase -------------------------------------------------------------------------------
+
+    def _launch_plan(self, h: dict) -> o.LaunchPlan:
+        name = str(h.get("product_name") or "Product")
+        return o.LaunchPlan(
+            positioning=SIM + f"{name} helps small software teams catch problems before their customers do.",
+            target_audience=SIM + "Engineering leads at startups with 2-20 developers",
+            key_message=SIM + "Set up in five minutes; hear about problems before customers do.",
+            channels=[
+                o.LaunchChannel(channel="hacker_news", target="Show HN",
+                                rationale=SIM + "The research found this problem discussed on Hacker News."),
+                o.LaunchChannel(channel="reddit", target="r/devops",
+                                rationale=SIM + "Practitioners discuss monitoring pain there."),
+                o.LaunchChannel(channel="linkedin", target="Founder's own profile",
+                                rationale=SIM + "Reaches engineering managers in the founder's network."),
+            ],
+            visit_goal=500,
+            signup_goal=25,
+            success_criteria=[SIM + "25 waitlist signups in 30 days", SIM + "At least 5 signups describe a use case"],
+            risks=[SIM + "No existing audience", SIM + "Communities may see the post as self-promotion"],
+        )
+
+    def _launch_copy(self, h: dict) -> o.LandingCopy:
+        name = str(h.get("product_name") or "Product")
+        revised = " (revised)" if h.get("revision") else ""
+        return o.LandingCopy(
+            page_title=f"{name}: early access"[:70],
+            meta_description=(SIM + f"{name} is in early access. Join the waitlist.")[:170],
+            headline=(SIM + f"Know before your customers do{revised}")[:90],
+            subheadline=(SIM + f"{name} watches the checks and scheduled jobs your team depends on and alerts you "
+                               "the moment one fails.")[:240],
+            problem=SIM + "Small teams often find out about broken scheduled jobs and outages from their customers.",
+            benefits=[o.Benefit(title="Five-minute setup", description=SIM + "Add a check with a URL or a cron line."),
+                      o.Benefit(title="Alerts that matter", description=SIM + "One alert per incident, not a flood."),
+                      o.Benefit(title="Built for small teams", description=SIM + "Simple pricing, no sales calls.")],
+            how_it_works=[SIM + "Add the checks you care about", SIM + "We run them around the clock",
+                          SIM + "You get an email when something breaks"],
+            audience=SIM + "For engineering leads at startups with 2-20 developers.",
+            pricing_note=SIM + "Planned pricing starts at £9 a month. Not final.",
+            faq=[o.FAQItem(question="Can I use it today?",
+                           answer=SIM + f"Not yet. {name} is in early access; join the waitlist to hear first."),
+                 o.FAQItem(question="What will you do with my email?",
+                           answer=SIM + f"Only tell you about {name}. You can ask us to delete it at any time.")],
+            cta_label="Join the waitlist",
+            signup_prompt=SIM + "Be first to try it. One email when it is ready, nothing else.",
+            message_prompt="What would you use it for?",
+            accent="teal",
+        )
+
+    def _launch_drafts(self, h: dict) -> o.LaunchDrafts:
+        name = str(h.get("product_name") or "Product")
+        channels = h.get("channels") or ["hacker_news"]
+        targets = {"hacker_news": ("Show HN", f"Show HN: {name} - know before your customers do"),
+                   "reddit": ("r/devops", f"I built {name} to catch failed cron jobs early - feedback welcome"),
+                   "linkedin": ("Founder's own profile", ""), "x": ("Founder's own account", "")}
+        drafts = []
+        for channel in channels:
+            target, title = targets.get(channel, (channel, f"{name}: early access"))
+            drafts.append(o.DraftPost(
+                channel=channel, target=target, title=title,
+                body=SIM + f"Hi! We are building {name} for small software teams who learn about outages from "
+                           "customers. It is in early access and we would love feedback on the idea: {link}",
+                posting_notes=SIM + "Post it yourself, reply to comments personally and never ask for upvotes.",
+            ))
+        return o.LaunchDrafts(summary=SIM + f"Drafted {len(drafts)} launch posts for {name}.", drafts=drafts)
+
+    def _support_reply(self, h: dict) -> o.SupportReplies:
+        name = str(h.get("product_name") or "Product")
+        return o.SupportReplies(replies=[
+            o.SupportReply(message_ref=ref, category="use_case", subject=f"Thanks for joining the {name} waitlist",
+                           body=SIM + f"Hi,\n\nThank you for writing. We read every message while we build {name}, "
+                                      "and yours helps us decide what to build first. We will email you as soon as "
+                                      f"early access opens.\n\n— The {name} team",
+                           needs_owner_attention=False)
+            for ref in h.get("refs", [])
+        ])
+
+    def _launch_review(self, h: dict) -> o.LaunchReview:
+        visits, signups, goal = int(h.get("visits") or 0), int(h.get("signups") or 0), int(h.get("goal") or 1)
+        return o.LaunchReview(
+            summary=SIM + f"{visits} recorded visits and {signups} signups against a goal of {goal}.",
+            assessment=SIM + ("Too few visits to judge the page yet." if visits < 100 else
+                              f"Conversion so far is {signups / visits:.1%}."),
+            recommendation="build_app" if signups >= goal else "keep_promoting",
+            next_actions=[SIM + "Post the remaining launch drafts", SIM + "Reply to every waitlist message"],
+            copy_suggestions=[SIM + "Name the alert channels in the subheadline"],
+        )

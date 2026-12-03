@@ -343,8 +343,10 @@ async def test_api_serves_the_dashboard_with_spa_fallback(tmp_path, client):
         assert "secret" not in (await web.get("/..%2Fsecret.txt")).text
         assert (await web.get("/api/v1/unknown")).status_code == 404
 
+    from app import __version__
+
     health = (await client.get("/health")).json()
-    assert health["status"] == "ok" and health["version"] == "0.2.0" and "commit" in health
+    assert health["status"] == "ok" and health["version"] == __version__ and "commit" in health
 
 
 async def test_idle_worker_sleeps_until_woken_or_work_is_due(monkeypatch):

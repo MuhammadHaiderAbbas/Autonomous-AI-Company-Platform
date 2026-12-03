@@ -30,6 +30,7 @@ function SettingsForm({ company }: { company: Company }) {
   const [limits, setLimits] = useState<Record<string, string>>(() =>
     Object.fromEntries([...LIMITS, ...BUILD_LIMITS].map(([k, , , , d]) => [k, String(company.settings[k] ?? d)])));
   const [autoMerge, setAutoMerge] = useState(company.settings.auto_merge === true);
+  const [autoPublish, setAutoPublish] = useState(company.settings.auto_publish_site === true);
   const [routes, setRoutes] = useState<Record<string, string>>(() => ({
     strategic: company.settings.ai_routes?.strategic ?? "",
     economy: company.settings.ai_routes?.economy ?? "",
@@ -41,7 +42,7 @@ function SettingsForm({ company }: { company: Company }) {
     const ai_routes = Object.fromEntries(Object.entries(routes).filter(([, v]) => v.trim()).map(([k, v]) => [k, v.trim()]));
     save.mutate({
       name, description, objective,
-      settings: { ...Object.fromEntries(Object.entries(limits).map(([k, v]) => [k, Number(v)])), ai_routes, auto_merge: autoMerge },
+      settings: { ...Object.fromEntries(Object.entries(limits).map(([k, v]) => [k, Number(v)])), ai_routes, auto_merge: autoMerge, auto_publish_site: autoPublish },
     });
   };
 
@@ -85,6 +86,13 @@ function SettingsForm({ company }: { company: Company }) {
           <span>
             Merge automatically once CI passes and the CTO approves
             <span className="block text-xs text-slate-500">Off by default: you approve every merge. Turning this on lets agents change the default branch without you.</span>
+          </span>
+        </label>
+        <label className="mt-3 flex items-start gap-2 text-sm text-slate-300">
+          <input type="checkbox" className="mt-0.5 size-4 accent-indigo-500" checked={autoPublish} onChange={(e) => setAutoPublish(e.target.checked)} />
+          <span>
+            Publish landing pages without asking
+            <span className="block text-xs text-slate-500">Off by default: you approve each landing page (and each revision) before it goes public. Launch posts and replies are always drafts you send yourself.</span>
           </span>
         </label>
       </Card>

@@ -23,6 +23,12 @@ x-backend-env: &backend-env
   USD_TO_GBP: ${USD_TO_GBP:-0.80}
   RESEARCH_PROVIDERS: ${RESEARCH_PROVIDERS:-hackernews,github,stackexchange}
   GITHUB_TOKEN: ${GITHUB_TOKEN:-}
+  CI_POLL_SECONDS: ${CI_POLL_SECONDS:-30}
+  CI_TIMEOUT_MINUTES: ${CI_TIMEOUT_MINUTES:-30}
+  # Public HTTPS address of ACOS; landing pages send waitlist signups here.
+  PUBLIC_URL: ${PUBLIC_URL:-}
+  PAGES_POLL_SECONDS: ${PAGES_POLL_SECONDS:-20}
+  PAGES_TIMEOUT_MINUTES: ${PAGES_TIMEOUT_MINUTES:-15}
 
 services:
   db:

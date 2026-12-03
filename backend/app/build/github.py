@@ -1,5 +1,5 @@
-"""A small GitHub REST client for the build phase: repositories, commits (Git Data API), pull requests,
-check runs, job logs and merges. The token never appears in errors or logs."""
+"""A small GitHub REST client for the build and launch phases: repositories, commits (Git Data API), pull
+requests, check runs, job logs, merges and GitHub Pages. The token never appears in errors or logs."""
 
 from __future__ import annotations
 
@@ -42,6 +42,9 @@ def _explain(status: int, message: str, method: str, path: str) -> str:
     where = f"{method} {path.split('?')[0]}"
     if status == 401:
         return f"GitHub rejected the token (401) on {where}. Reconnect GitHub in Integrations."
+    if "/pages" in path and (status == 403 or (status == 404 and method != "GET")):
+        return ("The GitHub token is not allowed to manage GitHub Pages. Give it the Pages (read and write) "
+                f"permission. ({where})")
     if "workflow" in message.lower() and status in (403, 404, 422):
         return ("The GitHub token is not allowed to write workflow files. Give it the Workflows "
                 f"(read and write) permission, or the classic 'workflow' scope. ({where})")
@@ -65,7 +68,7 @@ class GitHub:
                 "Authorization": f"Bearer {token}",
                 "Accept": "application/vnd.github+json",
                 "X-GitHub-Api-Version": API_VERSION,
-                "User-Agent": "acos-build-agent/0.2",
+                "User-Agent": "acos-agent/0.3",
             },
         )
 
@@ -215,3 +218,34 @@ class GitHub:
         except GitHubError as exc:
             return f"(log unavailable: {exc})"
         return text[-max_chars:]
+
+    # --- GitHub Pages -----------------------------------------------------------------------------------
+
+    async def get_pages(self, full_name: str) -> dict[str, Any] | None:
+        """The repository's Pages site, or None if Pages is not enabled."""
+        response = await self._call("GET", f"/repos/{full_name}/pages", ok=(200, 404))
+        return None if response.status_code == 404 else response.json()
+
+    async def enable_pages(self, full_name: str, *, branch: str, path: str = "/") -> dict[str, Any]:
+        """Publish ``branch`` (at ``path``) with GitHub Pages. Already enabled is not an error."""
+        try:
+            return (await self._call("POST", f"/repos/{full_name}/pages",
+                                     json={"source": {"branch": branch, "path": path}})).json()
+        except GitHubError as exc:
+            if exc.status != 409:  # 409: Pages is already enabled for this repository
+                raise
+        site = await self.get_pages(full_name)
+        if site is None:
+            raise GitHubError(f"GitHub Pages could not be enabled for {full_name}", status=409)
+        return site
+
+    async def request_pages_build(self, full_name: str) -> None:
+        try:
+            await self._call("POST", f"/repos/{full_name}/pages/builds")
+        except GitHubError as exc:
+            if exc.retryable:
+                raise  # anything else: a push to the published branch also starts a build
+
+    async def latest_pages_build(self, full_name: str) -> dict[str, Any] | None:
+        response = await self._call("GET", f"/repos/{full_name}/pages/builds/latest", ok=(200, 404))
+        return None if response.status_code == 404 else response.json()  # 404: no build yet

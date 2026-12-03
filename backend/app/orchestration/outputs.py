@@ -226,3 +226,88 @@ class CodeReview(BaseModel):
     summary: str
     meets_acceptance_criteria: bool
     issues: list[ReviewIssue]
+
+
+# --- Launch phase ------------------------------------------------------------------------------------
+
+Channel = Literal["hacker_news", "reddit", "x", "linkedin", "product_hunt", "indie_hackers", "dev_to"]
+Accent = Literal["indigo", "teal", "orange", "rose", "emerald", "slate"]
+
+
+class LaunchChannel(BaseModel):
+    channel: Channel
+    rationale: str = Field(description="Why this audience is likely to care")
+    target: str = Field(description="Where exactly, e.g. 'Show HN' or 'r/devops'")
+
+
+class LaunchPlan(BaseModel):
+    positioning: str = Field(description="One or two sentences: for whom, what problem, why different")
+    target_audience: str
+    key_message: str
+    channels: list[LaunchChannel] = Field(description="2-5 channels, most promising first")
+    visit_goal: int = Field(ge=0, description="Target landing-page visits in the first 30 days (a target)")
+    signup_goal: int = Field(ge=1, description="Target waitlist signups in the first 30 days (a target)")
+    success_criteria: list[str]
+    risks: list[str]
+
+
+class Benefit(BaseModel):
+    title: str = Field(max_length=80)
+    description: str = Field(max_length=300)
+
+
+class FAQItem(BaseModel):
+    question: str = Field(max_length=150)
+    answer: str = Field(max_length=600)
+
+
+class LandingCopy(BaseModel):
+    page_title: str = Field(max_length=70, description="Browser tab and search result title")
+    meta_description: str = Field(max_length=170, description="Search result description")
+    headline: str = Field(max_length=90)
+    subheadline: str = Field(max_length=240)
+    problem: str = Field(max_length=700, description="The problem in the customer's words, no invented numbers")
+    benefits: list[Benefit] = Field(description="3-6 concrete benefits")
+    how_it_works: list[str] = Field(description="3-5 short steps")
+    audience: str = Field(max_length=300, description="Who it is for")
+    pricing_note: str = Field(max_length=200, description="Planned pricing, clearly marked as not final")
+    faq: list[FAQItem] = Field(description="2-6 honest questions and answers, including the product's status")
+    cta_label: str = Field(max_length=40, description="Button text, e.g. 'Join the waitlist'")
+    signup_prompt: str = Field(max_length=200, description="Short line above the signup form")
+    message_prompt: str = Field(max_length=120, description="Optional question for signups, e.g. 'What would you "
+                                                            "use it for?'")
+    accent: Accent
+
+
+class DraftPost(BaseModel):
+    channel: Channel
+    target: str = Field(description="Where to post, e.g. 'Show HN' or 'r/devops'")
+    title: str = Field(description="Post title; empty where the channel has none")
+    body: str = Field(description="The full post text. Use {link} where the landing-page link goes.")
+    posting_notes: str = Field(description="Community rules and timing advice for the owner")
+
+
+class LaunchDrafts(BaseModel):
+    summary: str
+    drafts: list[DraftPost]
+
+
+class SupportReply(BaseModel):
+    message_ref: str = Field(description="Reference of the message you answer, e.g. M2")
+    category: Literal["question", "feature_request", "use_case", "complaint", "spam", "other"]
+    subject: str
+    body: str = Field(description="The reply email. Do not promise dates, prices or features that are not "
+                                  "decided.")
+    needs_owner_attention: bool
+
+
+class SupportReplies(BaseModel):
+    replies: list[SupportReply]
+
+
+class LaunchReview(BaseModel):
+    summary: str
+    assessment: str = Field(description="What the recorded numbers do and do not show")
+    recommendation: Literal["keep_promoting", "revise_page", "build_app", "stop"]
+    next_actions: list[str]
+    copy_suggestions: list[str]
