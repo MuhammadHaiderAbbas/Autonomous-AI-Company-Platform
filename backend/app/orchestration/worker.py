@@ -9,18 +9,28 @@ import os
 import signal
 import socket
 import uuid
+from datetime import UTC, datetime
 
-from sqlalchemy import func
+from sqlalchemy import func, select
 from sqlalchemy.dialects.postgresql import insert
 
 from app.ai.gateway import get_gateway
 from app.config import get_settings
 from app.db import Scope, dispose_engine, new_session
-from app.models import WorkerHeartbeat
+from app.models import Company, Task, WorkerHeartbeat
 from app.orchestration.engine import Engine
 from app.research.sources import ResearchClient
 
 log = logging.getLogger("acos.worker")
+
+IDLE_AFTER_EMPTY_POLLS = 30
+_wake_events: set[asyncio.Event] = set()
+
+
+def notify_work() -> None:
+    """Wake in-process workers now (the API calls this after the owner changes something)."""
+    for event in _wake_events:
+        event.set()
 
 
 class Worker:
@@ -29,6 +39,7 @@ class Worker:
         self.engine = engine or Engine(get_gateway(), ResearchClient(settings))
         self.worker_id = worker_id or f"{socket.gethostname()}-{os.getpid()}-{uuid.uuid4().hex[:6]}"
         self.poll_seconds = settings.worker_poll_seconds
+        self.idle_poll_seconds = max(settings.worker_idle_poll_seconds, self.poll_seconds)
         self.processed = 0
 
     async def heartbeat(self, task_id: uuid.UUID | None = None) -> None:
@@ -61,25 +72,49 @@ class Worker:
             count += 1
         return count
 
+    async def next_due_in(self) -> float | None:
+        """Seconds until the earliest scheduled task of a running company (None when nothing is queued)."""
+        async with new_session(Scope(system=True)) as session:
+            due = (await session.execute(
+                select(func.min(Task.run_after)).join(Company, Company.id == Task.company_id)
+                .where(Task.status == "queued", Company.status == "running")
+            )).scalar_one_or_none()
+        return None if due is None else max(0.0, (due - datetime.now(UTC)).total_seconds())
+
     async def run_forever(self, stop: asyncio.Event) -> None:
         log.info("worker %s started", self.worker_id)
+        wake = asyncio.Event()
+        _wake_events.add(wake)
         await self.engine.recover_stale()
-        ticks = 0
-        while not stop.is_set():
-            try:
-                worked = await self.run_once()
-                if not worked:
-                    ticks += 1
-                    if ticks % 15 == 0:
+        empty = 0
+        try:
+            while not stop.is_set():
+                try:
+                    wake.clear()  # a wake-up that arrives while a task runs is kept for the wait below
+                    if await self.run_once():
+                        empty = 0
+                        continue
+                    empty += 1
+                    delay = self.poll_seconds
+                    idle = empty >= IDLE_AFTER_EMPTY_POLLS and self.idle_poll_seconds > self.poll_seconds
+                    if idle or empty % 15 == 0:
                         await self.heartbeat(None)
                         await self.engine.recover_stale()
-                    try:
-                        await asyncio.wait_for(stop.wait(), timeout=self.poll_seconds)
-                    except TimeoutError:
-                        pass
-            except Exception:  # keep the worker alive; the engine records task-level failures itself
-                log.exception("worker loop error")
-                await asyncio.sleep(self.poll_seconds)
+                    if idle:
+                        due = await self.next_due_in()
+                        delay = self.idle_poll_seconds if due is None else min(self.idle_poll_seconds,
+                                                                               max(self.poll_seconds, due))
+                    waiters = [asyncio.ensure_future(stop.wait()), asyncio.ensure_future(wake.wait())]
+                    _, pending = await asyncio.wait(waiters, timeout=delay, return_when=asyncio.FIRST_COMPLETED)
+                    for waiter in pending:
+                        waiter.cancel()
+                    if wake.is_set():
+                        empty = 0
+                except Exception:  # keep the worker alive; the engine records task-level failures itself
+                    log.exception("worker loop error")
+                    await asyncio.sleep(self.poll_seconds)
+        finally:
+            _wake_events.discard(wake)
         log.info("worker %s stopped", self.worker_id)
 
 

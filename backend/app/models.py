@@ -266,3 +266,67 @@ class WorkerHeartbeat(Base):
     last_seen: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     current_task_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
     processed_count: Mapped[int] = mapped_column(Integer, server_default="0")
+
+
+class Integration(Base):
+    __tablename__ = "integrations"
+    id: Mapped[uuid.UUID] = _uuid_pk()
+    owner_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("users.id"))
+    provider: Mapped[str] = mapped_column(String(30))
+    account_login: Mapped[str] = mapped_column(String(255))
+    token_ciphertext: Mapped[str] = mapped_column(Text)
+    token_hint: Mapped[str] = mapped_column(String(20), server_default="")
+    created_at: Mapped[datetime] = _created()
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), onupdate=_utcnow
+    )
+
+
+class Build(Base):
+    __tablename__ = "builds"
+    id: Mapped[uuid.UUID] = _uuid_pk()
+    company_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("companies.id"))
+    product_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True))
+    cycle_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
+    status: Mapped[str] = mapped_column(String(30), server_default="planning")
+    requested_repo_name: Mapped[str | None] = mapped_column(String(100))
+    repo_owner: Mapped[str | None] = mapped_column(String(100))
+    private: Mapped[bool] = mapped_column(Boolean, server_default="true")
+    repo_full_name: Mapped[str | None] = mapped_column(String(255))
+    repo_url: Mapped[str | None] = mapped_column(Text)
+    default_branch: Mapped[str | None] = mapped_column(String(100))
+    scaffold_sha: Mapped[str | None] = mapped_column(String(64))
+    stack: Mapped[str | None] = mapped_column(String(30))
+    summary: Mapped[str] = mapped_column(Text, server_default="")
+    plan: Mapped[list[dict[str, Any]]] = mapped_column(JSONB, server_default="[]")
+    created_at: Mapped[datetime] = _created()
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), onupdate=_utcnow
+    )
+    completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class PullRequest(Base):
+    __tablename__ = "pull_requests"
+    id: Mapped[uuid.UUID] = _uuid_pk()
+    company_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("companies.id"))
+    build_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True))
+    item_index: Mapped[int] = mapped_column(Integer)
+    number: Mapped[int | None] = mapped_column(Integer)
+    url: Mapped[str | None] = mapped_column(Text)
+    branch: Mapped[str] = mapped_column(String(255))
+    title: Mapped[str] = mapped_column(String(255), server_default="")
+    head_sha: Mapped[str | None] = mapped_column(String(64))
+    status: Mapped[str] = mapped_column(String(30), server_default="open")
+    ci_status: Mapped[str] = mapped_column(String(30), server_default="pending")
+    ci_summary: Mapped[str] = mapped_column(Text, server_default="")
+    ci_url: Mapped[str | None] = mapped_column(Text)
+    review: Mapped[dict[str, Any]] = mapped_column(JSONB, server_default="{}")
+    files: Mapped[list[dict[str, Any]]] = mapped_column(JSONB, server_default="[]")
+    fix_attempts: Mapped[int] = mapped_column(Integer, server_default="0")
+    pushed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    created_at: Mapped[datetime] = _created()
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), onupdate=_utcnow
+    )
+    merged_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

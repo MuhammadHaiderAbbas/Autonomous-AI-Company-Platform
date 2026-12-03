@@ -1,6 +1,6 @@
 """Task handlers: what each kind of task does.
 
-The v0.1 company lifecycle (one *cycle*):
+The research cycle (the build phase is in build.py):
 
     ceo.plan → research.discover → ceo.evaluate ─┬→ product.spec → cto.architecture → finance.review → ceo.review
                        ↑                         │
@@ -28,6 +28,7 @@ from app.ai.schema_utils import OutputValidationError
 from app.audit import audit
 from app.models import Agent, Company, Decision, ModelUsage, Opportunity, Product, ResearchSource, Task
 from app.orchestration import outputs as o
+from app.orchestration.build import build_kinds as _build_kinds
 from app.orchestration.engine import (
     Finalizer,
     TaskContext,
@@ -595,5 +596,6 @@ TASK_KINDS: dict[str, TaskKind] = {
                  owner_assignable=True),
         TaskKind("ceo.review", "ceo", "Report the cycle's results to the owner.", ceo_review,
                  ["Achievements and open risks listed", "Next objective proposed"]),
+        *_build_kinds(TaskKind),
     ]
 }

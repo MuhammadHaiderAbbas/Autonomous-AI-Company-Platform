@@ -215,3 +215,85 @@ class MockProvider:
             next_objective=SIM + f"Build the {h.get('product_name')} MVP and validate with 5 design partners.",
             recommended_next_phase="build",
         )
+
+    # --- build phase --------------------------------------------------------------------------------
+    # Simulated code is small but real: it passes the generated CI, so a simulated build can run against a
+    # real GitHub repository end to end.
+
+    def _build_plan(self, h: dict) -> o.BuildPlan:
+        name = str(h.get("product_name") or "Product")
+        items = [
+            ("Add the core domain module", "The product's core logic as plain functions with unit tests."),
+            ("Add input validation", "Validate and normalise user input before it reaches the core logic."),
+            ("Add a command-line entry point", "A small CLI that exercises the core logic end to end."),
+        ]
+        return o.BuildPlan(
+            summary=SIM + f"Build {name} as a small Python package in three pull requests, each with tests.",
+            stack="python",
+            repo_name=name,
+            repo_description=SIM + f"{name}, built by ACOS coding agents",
+            testing_strategy=SIM + "pytest unit tests for every work item; CI runs them on every pull request.",
+            work_items=[o.WorkItem(title=t, description=SIM + d,
+                                   acceptance_criteria=[SIM + "Unit tests cover the new behaviour"],
+                                   files_hint=[f"product/item_{i + 1:02d}.py", f"tests/test_item_{i + 1:02d}.py"])
+                        for i, (t, d) in enumerate(items)],
+        )
+
+    @staticmethod
+    def _sim_files(h: dict, revision: str = "") -> list[o.FileChange]:
+        n = int(h.get("item_index", 0)) + 1
+        title = str(h.get("item_title") or f"Work item {n}")
+        label = json.dumps(title)
+        note = f" ({revision})" if revision else ""
+        if h.get("stack") == "node":
+            return [
+                o.FileChange(path=f"src/item_{n:02d}.js", action="write",
+                             content=f"// [Simulated] {title}{note}\nexport function describe() {{\n"
+                                     f"  return {label};\n}}\n"),
+                o.FileChange(path=f"test/item_{n:02d}.test.js", action="write",
+                             content="import test from 'node:test';\nimport assert from 'node:assert';\n"
+                                     f"import {{ describe }} from '../src/item_{n:02d}.js';\n\n"
+                                     f"test('describes work item {n}', () => {{\n"
+                                     f"  assert.strictEqual(describe(), {label});\n}});\n"),
+            ]
+        return [
+            o.FileChange(path="product/__init__.py", action="write", content='"""[Simulated] product package."""\n'),
+            o.FileChange(path=f"product/item_{n:02d}.py", action="write",
+                         content=f'"""[Simulated] {title}{note}"""\n\n\ndef describe() -> str:\n'
+                                 f"    return {label}\n"),
+            o.FileChange(path=f"tests/test_item_{n:02d}.py", action="write",
+                         content=f"from product.item_{n:02d} import describe\n\n\n"
+                                 f"def test_describes_work_item_{n}():\n    assert describe() == {label}\n"),
+        ]
+
+    def _code_implement(self, h: dict) -> o.ChangeSet:
+        title = str(h.get("item_title") or "Work item")
+        return o.ChangeSet(
+            summary=SIM + f"Implemented '{title}' with a unit test.",
+            commit_message=f"{title} [simulated]",
+            pr_title=title,
+            pr_body=SIM + f"Implements '{title}'. Generated in simulation mode: replace with real work by "
+                          "configuring an AI provider.",
+            files=self._sim_files(h),
+            test_notes=SIM + "One unit test checks the new module.",
+        )
+
+    def _code_fix(self, h: dict) -> o.ChangeSet:
+        reason = str(h.get("reason") or "ci")
+        return o.ChangeSet(
+            summary=SIM + f"Revised the change after {reason} feedback.",
+            commit_message=f"Address {reason} feedback [simulated]",
+            pr_title=str(h.get("item_title") or "Work item"),
+            pr_body=SIM + "Revision.",
+            files=self._sim_files(h, revision=f"revised after {reason} feedback"),
+            test_notes=SIM + "Tests unchanged.",
+        )
+
+    def _code_review(self, h: dict) -> o.CodeReview:
+        return o.CodeReview(
+            verdict="approve",
+            summary=SIM + "The change is small, tested and matches the work item.",
+            meets_acceptance_criteria=True,
+            issues=[o.ReviewIssue(severity="minor", file="README.md",
+                                  description=SIM + "Simulated review: no real analysis was performed.")],
+        )

@@ -18,6 +18,9 @@ os.environ["AI_ROUTE_ECONOMY"] = "mock:mock-economy"
 os.environ["RESEARCH_PROVIDERS"] = "hackernews,github,stackexchange"
 os.environ["TASK_RETRY_BACKOFF_SECONDS"] = "0"
 os.environ["ANTHROPIC_API_KEY"] = ""
+os.environ["CI_POLL_SECONDS"] = "0"
+os.environ["GITHUB_API_URL"] = "http://fake-github.test"
+os.environ["SECRETS_KEY"] = "test-secrets-key"
 
 import asyncpg  # noqa: E402
 import httpx  # noqa: E402
@@ -26,11 +29,13 @@ from alembic import command  # noqa: E402
 from alembic.config import Config  # noqa: E402
 
 from app.ai.gateway import AIGateway  # noqa: E402
+from app.build import github  # noqa: E402
 from app.config import get_settings  # noqa: E402
 from app.main import app  # noqa: E402
 from app.orchestration.engine import Engine  # noqa: E402
 from app.orchestration.worker import Worker  # noqa: E402
 from app.research.sources import ResearchClient  # noqa: E402
+from tests.fake_github import State, create_app  # noqa: E402
 
 BACKEND_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
@@ -66,6 +71,15 @@ async def client():
     transport = httpx.ASGITransport(app=app)
     async with httpx.AsyncClient(transport=transport, base_url="http://test/api/v1") as http:
         yield http
+
+
+@pytest.fixture
+def fake_github():
+    """Route every GitHub client to an in-memory fake; yields its state."""
+    state = State()
+    github.use_transport(httpx.ASGITransport(app=create_app(state)))
+    yield state
+    github.use_transport(None)
 
 
 async def register(client: httpx.AsyncClient, email: str | None = None) -> dict[str, str]:

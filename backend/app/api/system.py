@@ -6,6 +6,7 @@ from fastapi import APIRouter, Depends
 from sqlalchemy import func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app import __version__
 from app.ai.gateway import TIERS, get_gateway
 from app.config import get_settings
 from app.db import Scope, new_session
@@ -18,18 +19,21 @@ router = APIRouter(tags=["system"])
 
 
 @router.get("/health")
-async def health() -> dict:
-    """Unauthenticated liveness check (no tenant data)."""
-    async with new_session(Scope()) as session:
-        await session.execute(text("SELECT 1"))
-    return {"status": "ok"}
+async def health(db: bool = False) -> dict:
+    """Unauthenticated liveness check (no tenant data). It does not touch the database unless ``?db=true``, so
+    frequent platform health checks and keep-awake pings let a serverless database scale to zero."""
+    if db:
+        async with new_session(Scope()) as session:
+            await session.execute(text("SELECT 1"))
+    return {"status": "ok", "version": __version__, "commit": get_settings().git_commit,
+            **({"database": "ok"} if db else {})}
 
 
 @router.get("/system/status")
 async def system_status(session: AsyncSession = Depends(user_session)) -> dict:
     gateway = get_gateway()
     settings = get_settings()
-    cutoff = datetime.now(UTC) - timedelta(seconds=60)
+    cutoff = datetime.now(UTC) - timedelta(seconds=max(60.0, settings.worker_idle_poll_seconds * 2 + 30))
     async with new_session(Scope(system=True)) as system:
         query = select(WorkerHeartbeat).where(WorkerHeartbeat.last_seen > cutoff)
         workers = (await system.execute(query)).scalars().all()
@@ -63,6 +67,6 @@ async def overview(session: AsyncSession = Depends(user_session)) -> dict:
         "ai_spend": str(spend),
         "pending_approvals": pending,
         "revenue": "0",
-        "revenue_note": "No payment integrations in v0.1; revenue is only recorded from verified sources.",
+        "revenue_note": "No payment integrations yet; revenue is only recorded from verified sources.",
         "recent_decisions": [DecisionOut.model_validate(d).model_dump(mode="json") for d in decisions],
     }

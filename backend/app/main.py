@@ -7,14 +7,19 @@ import contextlib
 import logging
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from pathlib import Path
 
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
 from sqlalchemy import text
 
-from app.api import approvals, auth, companies, events, system, workspace
+from app import __version__
+from app.api import approvals, auth, builds, companies, events, system, workspace
 from app.config import get_settings
 from app.db import Scope, dispose_engine, new_session
+from app.orchestration.worker import notify_work
 
 log = logging.getLogger("acos")
 
@@ -59,7 +64,7 @@ def create_app() -> FastAPI:
     settings = get_settings()
     app = FastAPI(
         title="ACOS — Autonomous Company Operating System",
-        version="0.1.0",
+        version=__version__,
         lifespan=lifespan,
         docs_url="/api/docs",
         openapi_url="/api/openapi.json",
@@ -68,12 +73,43 @@ def create_app() -> FastAPI:
         CORSMiddleware,
         allow_origins=settings.cors_origin_list,
         allow_credentials=False,
-        allow_methods=["GET", "POST", "PATCH"],
+        allow_methods=["GET", "POST", "PATCH", "PUT", "DELETE"],
         allow_headers=["Authorization", "Content-Type"],
     )
-    for router in (auth.router, companies.router, workspace.router, approvals.router, events.router, system.router):
+    @app.middleware("http")
+    async def wake_worker(request: Request, call_next):
+        response = await call_next(request)
+        if request.method in ("POST", "PUT", "PATCH", "DELETE") and response.status_code < 400:
+            notify_work()  # the owner may have started, resumed or approved work
+        return response
+
+    routers = (auth.router, companies.router, workspace.router, approvals.router, events.router, system.router,
+               builds.integrations, builds.builds)
+    for router in routers:
         app.include_router(router, prefix="/api/v1")
+    if settings.static_dir:
+        mount_frontend(app, Path(settings.static_dir))
     return app
+
+
+def mount_frontend(app: FastAPI, root: Path) -> None:
+    """Serve the built dashboard from the API process (single-service hosting). Unknown paths get index.html
+    so client-side routes work; /api paths never do."""
+    root = root.resolve()
+    index = root / "index.html"
+    if not index.is_file():
+        raise RuntimeError(f"STATIC_DIR is set to {root}, but it has no index.html (build the frontend first)")
+    if (root / "assets").is_dir():
+        app.mount("/assets", StaticFiles(directory=root / "assets"), name="assets")
+
+    @app.get("/{path:path}", include_in_schema=False)
+    async def spa(path: str) -> FileResponse:
+        if path == "api" or path.startswith("api/"):
+            raise HTTPException(404, "Not found")
+        candidate = (root / path).resolve()
+        if path and candidate.is_file() and root in candidate.parents:
+            return FileResponse(candidate)
+        return FileResponse(index, headers={"Cache-Control": "no-cache"})
 
 
 app = create_app()

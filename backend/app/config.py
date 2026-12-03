@@ -5,10 +5,11 @@ from __future__ import annotations
 import json
 from functools import lru_cache
 
-from pydantic import Field
+from pydantic import AliasChoices, Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 DEFAULT_JWT_SECRET = "dev-only-insecure-secret-change-me-before-deploying"
+DEFAULT_SECRETS_KEY = "dev-only-insecure-secrets-key-change-me-before-deploying"
 
 
 class Settings(BaseSettings):
@@ -22,7 +23,12 @@ class Settings(BaseSettings):
     jwt_expires_minutes: int = 60 * 12
     # The first account can always register. After that, registration is closed unless this is true.
     allow_registration: bool = False
+    # When set, creating an account requires this code (protects a public deployment before the owner signs up).
+    registration_code: str = ""
     cors_origins: str = "http://localhost:5173"
+
+    # Encrypts third-party credentials (e.g. the owner's GitHub token) at rest in the database.
+    secrets_key: str = DEFAULT_SECRETS_KEY
 
     # Row-level security does not apply to superusers or BYPASSRLS roles. The app refuses to
     # start with such a role unless this is explicitly set.
@@ -49,9 +55,27 @@ class Settings(BaseSettings):
     research_timeout_seconds: float = 15
     research_results_per_query: int = 6
 
+    # Build phase: coding agents work in GitHub repositories through pull requests.
+    github_api_url: str = "https://api.github.com"
+    github_timeout_seconds: float = 30
+    ci_poll_seconds: float = 30
+    ci_start_timeout_minutes: float = 10  # no CI run appeared on a pull request
+    ci_timeout_minutes: float = 30  # CI started but did not finish
+    max_files_per_change: int = 25
+    max_file_bytes: int = 100_000
+    repo_context_chars: int = 60_000
+
+    # Serving the built dashboard from the API (single-service deployments). Empty: API only.
+    static_dir: str = ""
+    # The deployed commit, shown by /health (Render sets RENDER_GIT_COMMIT for Git-backed services).
+    git_commit: str = Field(default="", validation_alias=AliasChoices("GIT_COMMIT", "RENDER_GIT_COMMIT"))
+
     # Worker
     run_worker_in_api: bool = False
     worker_poll_seconds: float = 2.0
+    # After a minute without runnable work the worker polls this rarely (it still wakes for scheduled tasks and,
+    # when embedded in the API, as soon as the owner acts). Lets serverless databases such as Neon scale to zero.
+    worker_idle_poll_seconds: float = 2.0
     task_lock_timeout_seconds: int = 900
     task_retry_backoff_seconds: float = 15
 
@@ -64,6 +88,10 @@ class Settings(BaseSettings):
             "min_opportunity_score": 70,
             "min_evidence_sources": 2,
             "min_evidence_providers": 2,
+            "max_build_items": 6,
+            "max_fix_attempts": 3,
+            "max_tasks_per_build": 80,
+            "auto_merge": False,
         }
     )
 
@@ -82,9 +110,38 @@ class Settings(BaseSettings):
         raw = json.loads(self.model_prices_json)
         return {k: (float(v[0]), float(v[1])) for k, v in raw.items()}
 
+    @property
+    def async_database_url(self) -> str:
+        return normalize_database_url(self.database_url)
+
     def validate_for_runtime(self) -> None:
         if self.environment == "production" and self.jwt_secret == DEFAULT_JWT_SECRET:
             raise RuntimeError("JWT_SECRET must be set to a strong random value in production.")
+        if self.environment == "production" and self.secrets_key == DEFAULT_SECRETS_KEY:
+            raise RuntimeError("SECRETS_KEY must be set to a strong random value in production.")
+
+
+def normalize_database_url(url: str) -> str:
+    """Accept the URLs hosting providers hand out (``postgres://``, ``postgresql://`` with ``sslmode``) and turn
+    them into what SQLAlchemy's asyncpg driver expects."""
+    from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
+
+    parts = urlsplit(url.strip())
+    scheme = parts.scheme
+    if scheme in ("postgres", "postgresql"):
+        scheme = "postgresql+asyncpg"
+    query = dict(parse_qsl(parts.query, keep_blank_values=True))
+    if scheme == "postgresql+asyncpg":
+        sslmode = query.pop("sslmode", None)
+        if sslmode and "ssl" not in query and sslmode != "disable":
+            query["ssl"] = "require" if sslmode in ("require", "prefer", "allow") else sslmode
+        for unsupported in ("channel_binding", "options", "target_session_attrs"):
+            query.pop(unsupported, None)
+        # PgBouncer in transaction mode (e.g. hosts with "-pooler") cannot use cached prepared statements.
+        if "pooler" in (parts.hostname or "") or "pgbouncer" in query:
+            query.pop("pgbouncer", None)
+            query.setdefault("prepared_statement_cache_size", "0")
+    return urlunsplit((scheme, parts.netloc, parts.path, urlencode(query), parts.fragment))
 
 
 @lru_cache

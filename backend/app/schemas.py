@@ -20,6 +20,7 @@ class ORM(BaseModel):
 class Credentials(BaseModel):
     email: EmailStr
     password: str = Field(min_length=10, max_length=200)
+    registration_code: str | None = Field(default=None, max_length=200)
 
 
 class LoginRequest(BaseModel):
@@ -52,6 +53,10 @@ class CompanySettingsIn(BaseModel):
     min_evidence_sources: int | None = Field(default=None, ge=1, le=10)
     min_evidence_providers: int | None = Field(default=None, ge=1, le=3)
     ai_routes: dict[Literal["strategic", "economy"], str] | None = None
+    max_build_items: int | None = Field(default=None, ge=1, le=20)
+    max_fix_attempts: int | None = Field(default=None, ge=0, le=10)
+    max_tasks_per_build: int | None = Field(default=None, ge=10, le=500)
+    auto_merge: bool | None = None
 
     def as_dict(self) -> dict[str, Any]:
         return self.model_dump(exclude_none=True)
@@ -310,3 +315,67 @@ class AuditOut(ORM):
     summary: str
     metadata: dict[str, Any] = Field(validation_alias="metadata_")
     created_at: datetime
+
+
+# Build phase -------------------------------------------------------------------------------------------
+
+
+class GitHubConnect(BaseModel):
+    token: str = Field(min_length=20, max_length=500)
+
+
+class IntegrationOut(BaseModel):
+    provider: str = "github"
+    connected: bool
+    account_login: str | None = None
+    token_hint: str | None = None
+    updated_at: datetime | None = None
+    warnings: list[str] = []
+
+
+class BuildCreate(BaseModel):
+    product_id: uuid.UUID
+    repo_name: str | None = Field(default=None, max_length=100, pattern=r"^[A-Za-z0-9._-]+$")
+    repo_owner: str | None = Field(default=None, max_length=100, pattern=r"^[A-Za-z0-9-]+$",
+                                   description="An organisation to create the repository in (default: your account)")
+    private: bool = True
+
+
+class PullRequestOut(ORM):
+    id: uuid.UUID
+    build_id: uuid.UUID
+    item_index: int
+    number: int | None
+    url: str | None
+    branch: str
+    title: str
+    head_sha: str | None
+    status: str
+    ci_status: str
+    ci_summary: str | None
+    ci_url: str | None
+    review: dict[str, Any] | None
+    files: list[dict[str, Any]]
+    fix_attempts: int
+    created_at: datetime
+    updated_at: datetime
+    merged_at: datetime | None
+
+
+class BuildOut(ORM):
+    id: uuid.UUID
+    product_id: uuid.UUID
+    status: str
+    requested_repo_name: str | None
+    repo_owner: str | None
+    private: bool
+    repo_full_name: str | None
+    repo_url: str | None
+    default_branch: str | None
+    stack: str | None
+    summary: str
+    plan: list[dict[str, Any]]
+    created_at: datetime
+    updated_at: datetime
+    completed_at: datetime | None
+    pull_requests: list[PullRequestOut] = []

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hmac
 import uuid
 
 from fastapi import APIRouter, Depends, HTTPException, status
@@ -18,11 +19,23 @@ from app.security import create_access_token, hash_password, verify_password
 router = APIRouter(prefix="/auth", tags=["auth"])
 
 
+@router.get("/registration")
+async def registration_info(session: AsyncSession = Depends(get_db)) -> dict:
+    """Whether a new account can be created, and whether it needs the registration code."""
+    settings = get_settings()
+    user_count = (await session.execute(select(func.count()).select_from(User))).scalar_one()
+    return {"open": user_count == 0 or settings.allow_registration, "code_required": bool(settings.registration_code)}
+
+
 @router.post("/register", response_model=TokenResponse, status_code=status.HTTP_201_CREATED)
 async def register(body: Credentials, session: AsyncSession = Depends(get_db)) -> TokenResponse:
+    settings = get_settings()
     user_count = (await session.execute(select(func.count()).select_from(User))).scalar_one()
-    if user_count > 0 and not get_settings().allow_registration:
+    if user_count > 0 and not settings.allow_registration:
         raise HTTPException(status.HTTP_403_FORBIDDEN, "Registration is closed on this platform")
+    if settings.registration_code and not hmac.compare_digest(
+            (body.registration_code or "").encode(), settings.registration_code.encode()):
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "A valid registration code is required to create an account")
     user = User(email=body.email.lower(), password_hash=hash_password(body.password))
     session.add(user)
     try:

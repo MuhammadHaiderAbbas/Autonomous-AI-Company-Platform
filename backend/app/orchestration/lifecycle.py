@@ -14,9 +14,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.audit import audit
 from app.config import get_settings
 from app.db import Scope, set_scope
-from app.models import Approval, Company, Task
+from app.models import Approval, Build, Company, Product, PullRequest, Task
 from app.orchestration.bootstrap import create_founding_team
-from app.orchestration.engine import enqueue, find_agent
+from app.orchestration.engine import LimitExceeded, enqueue, find_agent
 
 DEFAULT_OBJECTIVE = (
     "Discover a real, evidenced problem in an IT market that customers would pay to solve, choose the most "
@@ -66,16 +66,37 @@ async def create_company(
     return company
 
 
+async def _pending_approvals(session: AsyncSession, company: Company) -> int:
+    return (await session.execute(
+        select(func.count()).where(Approval.company_id == company.id, Approval.status == "pending")
+    )).scalar_one()
+
+
+async def _active_tasks(session: AsyncSession, company: Company) -> int:
+    return (await session.execute(
+        select(func.count()).where(Task.company_id == company.id, Task.status.in_(ACTIVE_STATUSES))
+    )).scalar_one()
+
+
+async def active_build(session: AsyncSession, company: Company) -> Build | None:
+    return (await session.execute(
+        select(Build).where(Build.company_id == company.id, Build.status.in_(("planning", "in_progress")))
+        .limit(1)
+    )).scalar_one_or_none()
+
+
 async def start_company(session: AsyncSession, company: Company, user_id: uuid.UUID, objective: str | None) -> Company:
     if company.status == "running":
         raise HTTPException(status.HTTP_409_CONFLICT, "Company is already running")
+    if company.pause_reason in ("budget_exhausted", "task_failed", "awaiting_owner") and \
+            await _pending_approvals(session, company):
+        raise HTTPException(status.HTTP_409_CONFLICT, "Resolve the pending approval to continue")
+    active = await _active_tasks(session, company)
+    if not active and await active_build(session, company):
+        raise HTTPException(status.HTTP_409_CONFLICT,
+                            "A build is in progress but has no work queued. Cancel it from the Products page.")
     if objective:
         company.objective = objective
-    active = (
-        await session.execute(
-            select(func.count()).where(Task.company_id == company.id, Task.status.in_(ACTIVE_STATUSES))
-        )
-    ).scalar_one()
     company.status = "running"
     company.pause_reason = None
     if not active:
@@ -101,14 +122,9 @@ async def pause_company(session: AsyncSession, company: Company, user_id: uuid.U
 async def resume_company(session: AsyncSession, company: Company, user_id: uuid.UUID) -> Company:
     if company.status != "paused":
         raise HTTPException(status.HTTP_409_CONFLICT, "Company is not paused")
-    if company.pause_reason in ("budget_exhausted", "task_failed", "awaiting_owner"):
-        pending = (
-            await session.execute(
-                select(func.count()).where(Approval.company_id == company.id, Approval.status == "pending")
-            )
-        ).scalar_one()
-        if pending:
-            raise HTTPException(status.HTTP_409_CONFLICT, "Resolve the pending approval to resume this company")
+    if company.pause_reason in ("budget_exhausted", "task_failed", "awaiting_owner") and \
+            await _pending_approvals(session, company):
+        raise HTTPException(status.HTTP_409_CONFLICT, "Resolve the pending approval to resume this company")
     company.status = "running"
     company.pause_reason = None
     audit(session, action="company.resumed", company_id=company.id, actor_type="user", actor_id=user_id,
@@ -162,12 +178,108 @@ async def resolve_approval(
             await enqueue(session, company=company, kind="research.discover",
                           title=f"Research round {next_round}: discover IT opportunities", parent=parent,
                           created_by_agent=ceo, input={"round": next_round, "brief": payload["brief"]})
+        elif payload.get("kind") == "build_stuck":
+            pr = await _build_pr(session, payload)
+            pr.fix_attempts = 0
+            reason = "ci" if pr.status == "ci_failed" else "review"
+            await _enqueue_build_task(session, company, user_id, payload, "code.fix",
+                                      f"Fix PR #{pr.number} (owner granted more attempts)",
+                                      reason=reason, feedback=note or "")
+        _resume(company)
+    elif approval.action_type == "merge_pull_request":
+        pr = await _build_pr(session, payload)
+        if approve:
+            await _enqueue_build_task(session, company, user_id, payload, "code.merge", f"Merge PR #{pr.number}")
+        else:
+            pr.status = "changes_requested"
+            await _enqueue_build_task(session, company, user_id, payload, "code.fix",
+                                      f"Address owner feedback on PR #{pr.number}", reason="owner",
+                                      feedback=note or "")
         _resume(company)
 
     audit(session, action=f"approval.{approval.status}", company_id=company.id, actor_type="user",
           actor_id=user_id, actor_name="Owner", resource_type="approval", resource_id=approval.id,
           summary=f"{approval.status.capitalize()}: {approval.title}")
     return approval
+
+
+async def _build_pr(session: AsyncSession, payload: dict) -> PullRequest:
+    build = await session.get(Build, uuid.UUID(payload["build_id"]))
+    pr = await session.get(PullRequest, uuid.UUID(payload["pr_id"]), with_for_update=True)
+    if build is None or pr is None or build.status not in ("planning", "in_progress"):
+        raise HTTPException(status.HTTP_409_CONFLICT, "This build is no longer active")
+    return pr
+
+
+async def _enqueue_build_task(session: AsyncSession, company: Company, user_id: uuid.UUID, payload: dict, kind: str,
+                              title: str, **extra: str) -> None:
+    build = await session.get(Build, uuid.UUID(payload["build_id"]))
+    try:
+        await enqueue(session, company=company, kind=kind, title=title, created_by_user_id=user_id,
+                      cycle_id=build.cycle_id, input={"build_id": payload["build_id"], "pr_id": payload["pr_id"],
+                                                      **extra})
+    except LimitExceeded as exc:
+        raise HTTPException(status.HTTP_409_CONFLICT,
+                            f"{exc}. Raise 'Tasks per build' in the company settings, then try again.") from exc
+
+
+async def start_build(session: AsyncSession, company: Company, user_id: uuid.UUID, *, product: Product,
+                      repo_name: str | None, repo_owner: str | None, private: bool) -> Build:
+    from app.orchestration.build import ensure_engineer
+
+    if product.status != "ready_for_build":
+        raise HTTPException(status.HTTP_409_CONFLICT, "Only a product that is ready for build can be built")
+    if company.status == "running" or await _active_tasks(session, company):
+        raise HTTPException(status.HTTP_409_CONFLICT, "Wait for the company's current work to finish (or pause "
+                                                      "it and let running tasks end) before starting a build")
+    if await _pending_approvals(session, company):
+        raise HTTPException(status.HTTP_409_CONFLICT, "Resolve the pending approvals first")
+    if await active_build(session, company):
+        raise HTTPException(status.HTTP_409_CONFLICT, "This company already has a build in progress")
+    build = Build(company_id=company.id, product_id=product.id, cycle_id=uuid.uuid4(), status="planning",
+                  requested_repo_name=repo_name or None, repo_owner=repo_owner or None, private=private, summary="",
+                  plan=[])
+    session.add(build)
+    await session.flush()
+    await ensure_engineer(session, company)
+    product.status = "building"
+    company.status, company.pause_reason, company.stage = "running", None, "building"
+    company.current_cycle_id = build.cycle_id
+    await enqueue(session, company=company, kind="build.plan", title=f"Plan the {product.name} build",
+                  created_by_user_id=user_id, cycle_id=build.cycle_id, priority=60, input={"build_id": str(build.id)})
+    audit(session, action="build.started", company_id=company.id, actor_type="user", actor_id=user_id,
+          actor_name="Owner", resource_type="build", resource_id=build.id,
+          summary=f"Started building {product.name} ({'private' if private else 'public'} repository)")
+    return build
+
+
+async def cancel_build(session: AsyncSession, company: Company, user_id: uuid.UUID, build: Build) -> Build:
+    if build.status not in ("planning", "in_progress"):
+        raise HTTPException(status.HTTP_409_CONFLICT, "This build is not active")
+    build.status = "cancelled"
+    build.completed_at = datetime.now(UTC)
+    await session.execute(
+        update(Task).where(Task.company_id == company.id, Task.cycle_id == build.cycle_id,
+                           Task.status.in_(("queued", "blocked")))
+        .values(status="cancelled", completed_at=func.now(), error="Build cancelled by the owner")
+    )
+    pending = (await session.execute(
+        select(Approval).where(Approval.company_id == company.id, Approval.status == "pending")
+    )).scalars().all()
+    for approval in pending:
+        if (approval.action_payload or {}).get("build_id") == str(build.id) or (
+                approval.task_id and (await session.get(Task, approval.task_id)).cycle_id == build.cycle_id):
+            approval.status, approval.resolved_by, approval.resolved_at = "rejected", user_id, datetime.now(UTC)
+            approval.resolution_note = "Build cancelled"
+    product = await session.get(Product, build.product_id)
+    if product is not None and product.status == "building":
+        product.status = "ready_for_build"
+    company.status, company.pause_reason, company.stage, company.current_cycle_id = "idle", None, "build_ready", None
+    audit(session, action="build.cancelled", company_id=company.id, actor_type="user", actor_id=user_id,
+          actor_name="Owner", resource_type="build", resource_id=build.id,
+          summary=f"Cancelled the build{f' of {build.repo_full_name}' if build.repo_full_name else ''}. "
+                  "The repository and any open pull requests are left on GitHub.")
+    return build
 
 
 def _resume(company: Company) -> None:

@@ -6,7 +6,7 @@ from logging.config import fileConfig
 from alembic import context
 from sqlalchemy.ext.asyncio import create_async_engine
 
-from app.config import get_settings
+from app.config import get_settings, normalize_database_url
 
 config = context.config
 if config.config_file_name is not None:
@@ -20,7 +20,7 @@ def _run(connection) -> None:  # noqa: ANN001
 
 
 async def run_async_migrations() -> None:
-    url = config.attributes.get("database_url") or get_settings().database_url
+    url = normalize_database_url(config.attributes.get("database_url") or get_settings().database_url)
     engine = create_async_engine(url)
     async with engine.connect() as connection:
         await connection.run_sync(_run)

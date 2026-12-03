@@ -1,7 +1,7 @@
 """Founding team for a new company: departments, executives and their standing instructions.
 
-v0.1 starts every company with five agents. More specialists can be registered through the API; the
-blueprint's later phases add engineering, growth, sales and operations teams.
+Every company starts with five agents; the build phase adds a software engineer (see build.py). More
+specialists can be registered through the API; later phases add growth, sales and operations teams.
 """
 
 from __future__ import annotations

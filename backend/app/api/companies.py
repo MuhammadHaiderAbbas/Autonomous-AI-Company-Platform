@@ -152,7 +152,7 @@ async def finance(ctx: CompanyContext = Depends(company_context)) -> dict:
         "actual_spend": str(company.ai_spend),
         "remaining": str(Decimal(company.ai_budget_limit) - Decimal(company.ai_spend)),
         "note": "Actual spend is the platform's own record of AI usage, priced from configured model prices. "
-                "There is no revenue yet: v0.1 has no payment integrations.",
+                "There is no revenue yet: there are no payment integrations.",
         "by_agent_model": [
             {"agent": a, "provider": p, "model": m, "calls": c, "input_tokens": int(i or 0),
              "output_tokens": int(o or 0), "cost": str(cost or 0)}

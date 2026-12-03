@@ -25,6 +25,7 @@ from app.ai.gateway import AIGateway
 from app.ai.schema_utils import OutputValidationError, parse_output, strict_schema
 from app.ai.types import BudgetExceeded, LLMRequest, ProviderError
 from app.audit import audit
+from app.build.github import GitHubError
 from app.config import get_settings
 from app.db import Scope, new_session
 from app.models import Agent, AgentMessage, Approval, Company, Task
@@ -41,6 +42,22 @@ class LimitExceeded(Exception):
 
 class TaskFailure(Exception):
     """A non-retryable failure."""
+
+
+class TaskCancelled(Exception):
+    """The work this task belongs to was cancelled by the owner (e.g. a cancelled build). Not an error."""
+
+
+class Defer(Exception):
+    """Not done yet (e.g. waiting for CI): run this task again after ``seconds``. Does not count as an attempt."""
+
+    def __init__(self, seconds: float, reason: str = ""):
+        super().__init__(reason)
+        self.seconds = seconds
+        self.reason = reason
+
+
+BUILD_KIND_PREFIXES = ("build.", "code.")
 
 
 def now() -> datetime:
@@ -112,6 +129,7 @@ async def enqueue(
     cycle_id: uuid.UUID | None = None,
     priority: int = 50,
     acceptance_criteria: list[str] | None = None,
+    run_after: datetime | None = None,
 ) -> Task:
     from app.orchestration.handlers import TASK_KINDS  # circular import guard
 
@@ -124,9 +142,12 @@ async def enqueue(
         raise LimitExceeded(f"Maximum task depth {settings['max_task_depth']} reached")
     cycle_id = cycle_id or (parent.cycle_id if parent else None)
     if cycle_id is not None:
+        is_build = kind.startswith(BUILD_KIND_PREFIXES)
+        limit_key = "max_tasks_per_build" if is_build else "max_tasks_per_cycle"
         count = (await session.execute(select(func.count()).where(Task.cycle_id == cycle_id))).scalar_one()
-        if count >= settings["max_tasks_per_cycle"]:
-            raise LimitExceeded(f"Maximum of {settings['max_tasks_per_cycle']} tasks per cycle reached")
+        if count >= settings[limit_key]:
+            unit = "build" if is_build else "cycle"
+            raise LimitExceeded(f"Maximum of {settings[limit_key]} tasks per {unit} reached")
 
     assignee = await find_agent(session, company.id, spec.role)
     task = Task(
@@ -145,6 +166,8 @@ async def enqueue(
         input=input or {},
         max_attempts=settings["max_task_attempts"],
     )
+    if run_after is not None:
+        task.run_after = run_after
     session.add(task)
     await session.flush()
     send_message(
@@ -344,9 +367,10 @@ class Engine:
                 return "missing"
             agent.status = "working"
             agent.last_active_at = now()
-            audit(session, action="task.started", company_id=company_id, actor_type="agent", actor_id=agent.id,
-                  actor_name=agent.name, resource_type="task", resource_id=task.id,
-                  summary=f"{agent.name} started: {task.title}")
+            if not (task.output or {}).get("checks"):  # a deferred task re-checking (e.g. CI) is not a new start
+                audit(session, action="task.started", company_id=company_id, actor_type="agent", actor_id=agent.id,
+                      actor_name=agent.name, resource_type="task", resource_id=task.id,
+                      summary=f"{agent.name} started: {task.title}")
             await session.commit()
 
         ctx = TaskContext(task=task, agent=agent, company=company, gateway=self.gateway, research=self.research)
@@ -360,9 +384,17 @@ class Engine:
                 await self._complete(session, task_id, agent.id, output, ctx)
                 await session.commit()
             return "succeeded"
+        except Defer as exc:
+            await self._defer(task_id, company_id, exc)
+            return "deferred"
+        except TaskCancelled as exc:
+            await self._cancel(task_id, company_id, str(exc))
+            return "cancelled"
         except BudgetExceeded as exc:
             await self._handle_budget(task_id, company_id, exc)
             return "blocked"
+        except GitHubError as exc:
+            return await self._handle_failure(task_id, company_id, str(exc), retry=exc.retryable)
         except (LimitExceeded, TaskFailure) as exc:
             await self._handle_failure(task_id, company_id, str(exc), retry=False)
             return "failed"
@@ -382,7 +414,8 @@ class Engine:
         task = await session.get(Task, task_id, with_for_update=True)
         agent = await session.get(Agent, agent_id)
         task.status = "succeeded"
-        task.output = output
+        checks = (task.output or {}).get("checks")  # times a deferred task waited (e.g. polls of CI)
+        task.output = {**output, "checks": checks} if checks else output
         task.error = None
         task.completed_at = now()
         task.locked_by = None
@@ -395,6 +428,25 @@ class Engine:
               actor_name=agent.name, resource_type="task", resource_id=task.id,
               summary=f"{agent.name} completed: {task.title}",
               metadata={"tokens_used": ctx.tokens_used, "simulated": "simulated" in ctx.notes})
+
+    async def _defer(self, task_id: uuid.UUID, company_id: uuid.UUID, exc: Defer) -> None:
+        async with new_session(Scope(company_id=company_id)) as session:
+            task = await session.get(Task, task_id, with_for_update=True)
+            task.status = "queued"
+            task.attempts = max(0, task.attempts - 1)
+            task.locked_by = None
+            task.run_after = now() + timedelta(seconds=exc.seconds)
+            task.output = {**(task.output or {}), "waiting_for": exc.reason, "checks": (task.output or {}).get(
+                "checks", 0) + 1}
+            await session.commit()
+
+    async def _cancel(self, task_id: uuid.UUID, company_id: uuid.UUID, reason: str) -> None:
+        async with new_session(Scope(company_id=company_id)) as session:
+            task = await session.get(Task, task_id, with_for_update=True)
+            task.status, task.locked_by, task.completed_at, task.error = "cancelled", None, now(), reason[:4000]
+            audit(session, action="task.cancelled", company_id=company_id, actor_type="system", actor_name="Engine",
+                  resource_type="task", resource_id=task.id, summary=f"Cancelled '{task.title}': {reason[:200]}")
+            await session.commit()
 
     async def _handle_budget(self, task_id: uuid.UUID, company_id: uuid.UUID, exc: BudgetExceeded) -> None:
         async with new_session(Scope(company_id=company_id)) as session:

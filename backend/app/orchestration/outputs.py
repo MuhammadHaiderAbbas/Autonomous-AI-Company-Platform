@@ -179,3 +179,50 @@ class CycleReview(BaseModel):
     open_risks: list[str]
     next_objective: str
     recommended_next_phase: str
+
+
+# --- Build phase -------------------------------------------------------------------------------------
+
+
+class WorkItem(BaseModel):
+    title: str = Field(description="Short imperative title, e.g. 'Add the uptime check model and API'")
+    description: str = Field(description="What to build in this pull request, concretely")
+    acceptance_criteria: list[str] = Field(description="Testable criteria; automated tests must cover them")
+    files_hint: list[str] = Field(description="Repository paths this item will most likely create or change")
+
+
+class BuildPlan(BaseModel):
+    summary: str
+    stack: Literal["python", "node"] = Field(description="python: pytest; node: node --test")
+    repo_name: str = Field(description="Short repository name: letters, digits, '-', '_' or '.'")
+    repo_description: str
+    testing_strategy: str
+    work_items: list[WorkItem] = Field(description="Small, independently testable steps, in build order")
+
+
+class FileChange(BaseModel):
+    path: str = Field(description="Relative path inside the repository")
+    action: Literal["write", "delete"]
+    content: str = Field(description="The COMPLETE new file content for 'write'; empty for 'delete'")
+
+
+class ChangeSet(BaseModel):
+    summary: str = Field(description="What this change does")
+    commit_message: str
+    pr_title: str
+    pr_body: str = Field(description="Pull request description: what changed, how it is tested")
+    files: list[FileChange]
+    test_notes: str = Field(description="Which tests cover the acceptance criteria")
+
+
+class ReviewIssue(BaseModel):
+    severity: Literal["blocker", "major", "minor"]
+    file: str
+    description: str
+
+
+class CodeReview(BaseModel):
+    verdict: Literal["approve", "request_changes"]
+    summary: str
+    meets_acceptance_criteria: bool
+    issues: list[ReviewIssue]

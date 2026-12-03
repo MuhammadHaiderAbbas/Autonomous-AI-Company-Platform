@@ -46,7 +46,9 @@ _sessionmaker: async_sessionmaker[AsyncSession] | None = None
 def get_engine() -> AsyncEngine:
     global _engine, _sessionmaker
     if _engine is None:
-        _engine = create_async_engine(get_settings().database_url, pool_pre_ping=True)
+        url = get_settings().async_database_url
+        connect_args = {"statement_cache_size": 0} if "prepared_statement_cache_size=0" in url else {}
+        _engine = create_async_engine(url, pool_pre_ping=True, connect_args=connect_args)
         _sessionmaker = async_sessionmaker(_engine, expire_on_commit=False)
     return _engine
 

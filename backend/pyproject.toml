@@ -1,6 +1,6 @@
 [project]
 name = "acos-backend"
-version = "0.1.0"
+version = "0.2.0"
 description = "ACOS - Autonomous Company Operating System (backend API and worker)"
 requires-python = ">=3.12"
 dependencies = [
@@ -17,6 +17,7 @@ dependencies = [
     "httpx>=0.28",
     "anthropic>=2.16",
     "openai>=1.60",
+    "cryptography>=44",
 ]
 
 [dependency-groups]
