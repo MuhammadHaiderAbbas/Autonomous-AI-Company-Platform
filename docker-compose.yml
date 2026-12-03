@@ -1,5 +1,5 @@
 # ACOS: database, API, background worker and web dashboard.
-#   cp .env.example .env   # then set JWT_SECRET and the two database passwords
+#   cp .env.example .env   # then set JWT_SECRET, SECRETS_KEY and the two database passwords
 #   docker compose up --build
 # Dashboard: http://localhost:8080
 
@@ -9,6 +9,7 @@ x-backend-env: &backend-env
   ENVIRONMENT: ${ENVIRONMENT:-production}
   DATABASE_URL: postgresql+asyncpg://acos:${ACOS_DB_PASSWORD:?set ACOS_DB_PASSWORD in .env}@db:5432/acos
   JWT_SECRET: ${JWT_SECRET:?set JWT_SECRET in .env}
+  SECRETS_KEY: ${SECRETS_KEY:?set SECRETS_KEY in .env}
   ALLOW_REGISTRATION: ${ALLOW_REGISTRATION:-false}
   CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:8080}
   AI_ROUTE_STRATEGIC: ${AI_ROUTE_STRATEGIC:-mock:mock-strategic}

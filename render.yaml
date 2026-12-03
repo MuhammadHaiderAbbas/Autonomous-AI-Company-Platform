@@ -1,0 +1,34 @@
+# Render Blueprint: one free web service that runs the dashboard, the API and the agent worker.
+# The database is a free Neon PostgreSQL project. Step-by-step guide: docs/DEPLOY.md
+services:
+  - type: web
+    name: acos
+    runtime: docker
+    plan: free
+    region: frankfurt
+    dockerfilePath: ./Dockerfile
+    dockerContext: .
+    healthCheckPath: /api/v1/health
+    # Deploys are triggered by .github/workflows/deploy.yml after CI passes on main.
+    autoDeploy: false
+    envVars:
+      - key: DATABASE_URL  # Neon connection string for the acos_app role (see docs/DEPLOY.md)
+        sync: false
+      - key: REGISTRATION_CODE  # you type this when creating your owner account
+        sync: false
+      - key: JWT_SECRET
+        generateValue: true
+      - key: SECRETS_KEY  # encrypts stored GitHub tokens; changing it means reconnecting GitHub
+        generateValue: true
+      - key: ALLOW_REGISTRATION
+        value: "false"
+      # Poll the database rarely when there is no work, so Neon can scale to zero.
+      - key: WORKER_IDLE_POLL_SECONDS
+        value: "600"
+      # Free simulation mode until you choose real models (README: "Using real AI models")
+      - key: AI_ROUTE_STRATEGIC
+        value: mock:mock-strategic
+      - key: AI_ROUTE_ECONOMY
+        value: mock:mock-economy
+      - key: ANTHROPIC_API_KEY
+        sync: false

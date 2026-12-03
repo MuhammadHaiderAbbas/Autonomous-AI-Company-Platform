@@ -1,0 +1,62 @@
+name: Deploy
+
+# Deploys main to Render after CI passes, then waits until the new commit is live.
+# Needs the repository secret RENDER_DEPLOY_HOOK_URL and the variable ACOS_URL (see docs/DEPLOY.md).
+# Until they are set, this workflow does nothing.
+
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy-production
+  cancel-in-progress: false
+
+jobs:
+  render:
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push')
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      HOOK: ${{ secrets.RENDER_DEPLOY_HOOK_URL }}
+      ACOS_URL: ${{ vars.ACOS_URL }}
+      SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
+    steps:
+      - name: Check configuration
+        run: |
+          if [ -z "$HOOK" ]; then
+            echo "::notice::RENDER_DEPLOY_HOOK_URL is not set, so nothing was deployed. See docs/DEPLOY.md."
+            echo "SKIP=true" >> "$GITHUB_ENV"
+          fi
+
+      - name: Trigger the Render deploy
+        if: env.SKIP != 'true'
+        run: |
+          code=$(curl -sS -o /dev/null -w '%{http_code}' -X POST "${HOOK}&ref=${SHA}")
+          echo "Render answered HTTP $code"
+          test "$code" -ge 200 -a "$code" -lt 300
+
+      - name: Wait for the new version to go live
+        if: env.SKIP != 'true' && env.ACOS_URL != ''
+        run: |
+          url="${ACOS_URL%/}/api/v1/health"
+          for i in $(seq 1 100); do
+            body=$(curl -fsS --max-time 60 "$url" || true)
+            commit=$(printf '%s' "$body" | python3 -c 'import json,sys; print(json.load(sys.stdin).get("commit",""))' 2>/dev/null || true)
+            if [ "$commit" = "$SHA" ]; then
+              echo "Live: $SHA at $ACOS_URL"
+              exit 0
+            fi
+            echo "Waiting for $SHA (live: ${commit:-unknown})"
+            sleep 15
+          done
+          echo "::error::$SHA did not go live within 25 minutes. Check the deploy log in the Render dashboard."
+          exit 1

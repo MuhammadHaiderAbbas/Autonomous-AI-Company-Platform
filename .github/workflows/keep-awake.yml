@@ -1,0 +1,23 @@
+name: Keep awake
+
+# Render's free web services sleep after about 15 minutes without traffic, which also pauses the agents.
+# Set the repository variable KEEP_AWAKE to "true" (and ACOS_URL) to ping the service every 10 minutes.
+# The health endpoint does not touch the database, so Neon can still scale to zero when there is no work.
+# One always-on free service uses most of Render's monthly free instance hours.
+
+on:
+  schedule:
+    - cron: "*/10 * * * *"
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  ping:
+    if: vars.KEEP_AWAKE == 'true' && vars.ACOS_URL != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    env:
+      ACOS_URL: ${{ vars.ACOS_URL }}
+    steps:
+      - run: curl -fsS --max-time 120 "${ACOS_URL%/}/api/v1/health"

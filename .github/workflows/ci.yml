@@ -59,8 +59,11 @@ jobs:
     runs-on: ubuntu-latest
     env:
       JWT_SECRET: ci-only
+      SECRETS_KEY: ci-only
       POSTGRES_PASSWORD: ci-only
       ACOS_DB_PASSWORD: ci-only
     steps:
       - uses: actions/checkout@v4
       - run: docker compose build
+      - name: Build the single-service image (Render)
+        run: docker build -t acos-single .

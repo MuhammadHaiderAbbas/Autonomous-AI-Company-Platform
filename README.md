@@ -1,21 +1,22 @@
 # ACOS: Autonomous Company Operating System
 
 ACOS is a web platform where teams of AI agents run software companies. Each company has an AI CEO and directors.
-They research IT markets from live sources, pick the best-evidenced opportunity, and turn it into a product
-specification and technical build plan. You watch everything from one dashboard and step in only when they reach the
-limits you set.
+They research IT markets from live sources, pick the best-evidenced opportunity, turn it into a product specification
+and architecture, and then **build it**: coding agents write the product in its own GitHub repository, one tested pull
+request at a time. You watch everything from one dashboard and step in only when they reach the limits you set.
 
 ![Company overview](docs/screenshots/company.png)
 
-**Version 0.1.0** is the foundation:
+**Version 0.2.0** adds the build phase to the v0.1 foundation:
 
-- Owner login.
-- Multiple companies, each fully isolated from the others.
+- Owner login; multiple companies, each fully isolated from the others.
 - A gateway that works with several AI providers.
 - A founding team that plans, delegates, researches, decides and reports.
+- **New:** coding agents that build the chosen product in a GitHub repository through pull requests, with CI as the
+  gate, a code review by the CTO and your approval before each merge.
+- **New:** free hosting from this repository (Render + Neon), deployed by GitHub Actions after CI passes.
 
-It deliberately stops at a **build-ready product**: writing and deploying the product's code, marketing and payments
-are later phases (see [Roadmap](#roadmap)).
+Deploying the products themselves, marketing and payments are later phases (see [Roadmap](#roadmap)).
 
 ## What it does
 
@@ -34,6 +35,25 @@ When you press **Start** on a company, its founding team runs one cycle:
 
 Every step is a task in a queue, every hand-off is a message between agents, and every action lands in an append-only
 audit log. The dashboard shows all of it live.
+
+### Building the product
+
+When a product is ready, open **Products → Build this product** (after connecting GitHub under **Integrations**):
+
+1. **Forge (CTO)** plans the MVP as a few small pull requests, creates a repository for the product (private by
+   default) and pushes a scaffold: README, product and architecture docs, the build plan and a CI workflow.
+2. **Byte (Software Engineer)** implements the first work item as one pull request: code plus tests for its
+   acceptance criteria.
+3. **GitHub Actions** runs the tests. If CI fails, Byte reads the log and pushes a fix, up to the fix-attempt limit.
+4. **Forge** reviews the diff against the work item: acceptance criteria, security and no weakened tests. Blockers go
+   back to Byte.
+5. **You** approve the merge from the dashboard (or send it back with a note). Then the next work item starts.
+6. When every item is merged, the product is marked **built**.
+
+Agents cannot change the CI workflow or anything under `.github/`; the platform reads CI results itself, so passing
+tests cannot be faked. Nothing is built or executed on the ACOS server: all code runs in GitHub Actions.
+
+![Build in progress](docs/screenshots/build.png)
 
 ![Research and evidence](docs/screenshots/research.png)
 
@@ -56,13 +76,15 @@ When a limit is reached, the company **pauses and asks you** through an approval
 | The next AI call could exceed the budget | The call is not made; the company pauses | The budget increases and blocked work resumes |
 | A task fails after all retries | The company pauses | The task is retried |
 | No opportunity meets the evidence bar | The company pauses instead of picking a weak idea | Two more research rounds run |
+| A pull request passed CI and review | The build waits for you (unless auto-merge is on) | It is merged and the next item starts; reject with a note to send it back |
+| A pull request still fails after its fix attempts | The build pauses | The engineer gets more attempts, with your note as guidance |
 
 Agents never see or set their own budget, and the platform enforces the limits itself, not the agents' prompts.
 
 ### Honest numbers
 
 - **AI spend** is recorded per call from real token usage.
-- **Revenue** is always £0 in v0.1: there are no payment integrations, and the platform never invents figures.
+- **Revenue** is always £0: there are no payment integrations yet, and the platform never invents figures.
 - In **simulation mode**, agents produce clearly labelled `Simulated` output at no cost. Simulation is the default
   until you configure an AI provider. Research sources are still fetched live.
 
@@ -74,7 +96,8 @@ You need Docker with Compose.
 cp .env.example .env
 ```
 
-Set the three required values in `.env`. Generate each one with:
+Set the four required values in `.env` (`JWT_SECRET`, `SECRETS_KEY`, `POSTGRES_PASSWORD`, `ACOS_DB_PASSWORD`).
+Generate each one with:
 
 ```bash
 openssl rand -hex 32
@@ -199,7 +222,17 @@ API docs are at <http://localhost:8000/api/docs>.
 ### Tests
 
 The backend tests need a PostgreSQL role like the one above. They create and drop the `acos_test` database
-themselves, and use a fake research network and the simulation provider, so they spend nothing.
+themselves, and use a fake research network, an in-memory fake GitHub (which really runs the generated repositories'
+tests as its CI) and the simulation provider, so they spend nothing.
+
+To try the build phase locally without a GitHub account, start the fake GitHub (inside `backend`):
+
+```bash
+uv run python -m tests.fake_github --port 8765
+```
+
+Then start the API and the worker with `GITHUB_API_URL=http://127.0.0.1:8765` set in both terminals, and connect any
+token starting with `ghp_test` under **Integrations**.
 
 ```bash
 cd backend
@@ -225,28 +258,37 @@ npm run build
 
 CI runs all of this, plus a Docker build, on every push.
 
-## Deploying on a small budget (£0–100)
+## Deploying
 
-The worker must run continuously, so the simplest and cheapest reliable setup is **one small VPS running
-`docker compose`**. Put a TLS reverse proxy such as Caddy in front of port 8080. A small VPS from most providers costs
-a few pounds a month.
+### Free: Render + Neon, deployed from GitHub
 
-**Managed services** (for example a container host for the API and worker, plus managed PostgreSQL) also work:
+[![Deploy to Render](https://render.com/images/deploy-to-render-button.svg)](https://render.com/deploy?repo=https://github.com/MuhammadHaiderAbbas/Autonomous-AI-Company-Platform)
 
-- Point `DATABASE_URL` at the database (format: `postgresql+asyncpg://user:pass@host:5432/db`).
-- Run `alembic upgrade head` on deploy.
-- Run the worker as a second service. On a single-service plan, set `RUN_WORKER_IN_API=true` instead.
+The root [`Dockerfile`](Dockerfile) builds one container with the dashboard, the API and the worker.
+[`render.yaml`](render.yaml) runs it as a free Render web service with a free Neon PostgreSQL database, and
+[`.github/workflows/deploy.yml`](.github/workflows/deploy.yml) deploys each commit on `main` after CI passes.
+**[docs/DEPLOY.md](docs/DEPLOY.md)** walks through it step by step (about 20 minutes), including the limits of the
+free tiers: the service sleeps after about 15 minutes without traffic, which pauses the agents until you return.
+
+### A small VPS (a few pounds a month)
+
+For agents that never sleep, run `docker compose up` on a small VPS and put a TLS reverse proxy such as Caddy in front
+of port 8080.
+
+### Any other host
+
+- Point `DATABASE_URL` at the database. `postgres://`, `postgresql://` and `sslmode=` URLs are converted
+  automatically.
 - **Use a dedicated role that is not a superuser and has no `BYPASSRLS`.** Some managed databases give you a
   privileged default role. The API checks this and refuses to start rather than run without isolation.
-- Free tiers that sleep when idle will also pause your companies' work.
-- Serve the built frontend from any static host. Set `VITE_API_URL` at build time, or proxy `/api` to the API, and
-  set `CORS_ORIGINS` accordingly.
+- Migrations run on start. Run the worker as a second service (`python -m app.orchestration.worker`), or set
+  `RUN_WORKER_IN_API=true` on a single-service plan.
 
 **Production settings**
 
 - `ENVIRONMENT=production`
-- A strong `JWT_SECRET`
-- `ALLOW_REGISTRATION=false`
+- Strong random `JWT_SECRET` and `SECRETS_KEY`
+- `ALLOW_REGISTRATION=false`, and `REGISTRATION_CODE` if the URL is public before you create your account
 - HTTPS
 
 ## Security model
@@ -265,6 +307,13 @@ a few pounds a month.
   - Agents can only cite sources the platform fetched itself.
   - Scores and qualification are computed by the platform, not by the agent.
 - **Spend limits** are enforced before each model call (see above).
+- **Coding agents are boxed in.**
+  - Their GitHub token is stored encrypted (AES-256-GCM, bound to its owner) and never returned by the API. Agent
+    tasks can read it but database policies stop them changing or deleting it.
+  - Changes are validated before they are pushed: no paths outside the repository, no `.github/` or `.git/`, size and
+    file-count limits.
+  - CI results are read by the platform from GitHub, merges need CI, the CTO's review and (by default) your
+    approval, and all code runs in GitHub Actions, never on the ACOS server.
 - Passwords are hashed with Argon2; sessions use signed JWTs.
 
 See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the design, the threat model and the known limitations.
@@ -275,20 +324,24 @@ See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the design, the threat mode
 backend/              FastAPI API, worker, orchestration, AI gateway (Python, uv)
   app/api/            HTTP endpoints
   app/ai/             AI gateway, providers (anthropic, openai, ollama, mock), pricing
-  app/orchestration/  task engine, agent handlers, company lifecycle, worker
+  app/orchestration/  task engine, agent handlers (research cycle and build), company lifecycle, worker
+  app/build/          GitHub client, repository scaffold and CI templates, change validation
   app/research/       live research sources
   migrations/         Alembic migrations (schema, RLS policies, audit triggers)
-  tests/              isolation, lifecycle, gateway and provider tests
+  tests/              isolation, lifecycle, build, gateway and provider tests; fake_github.py
 frontend/             React dashboard (Vite, TypeScript, Tailwind)
 deploy/               database init script for Docker
-docs/                 architecture notes and screenshots
+docs/                 architecture notes, deployment guide and screenshots
+Dockerfile            single-service image (dashboard + API + worker) for free hosting
+render.yaml           Render blueprint
 ```
 
 ## Roadmap
 
-1. **Build:** coding agents in sandboxes that open pull requests against a product repository, with CI as the gate
-   and owner approval before deploys.
-2. **Launch:** landing pages, analytics, marketing and support agents, all within the approval limits.
+1. ~~**Build:** coding agents that open pull requests against a product repository, with CI as the gate and owner
+   approval before merges.~~ Done in v0.2.
+2. **Launch:** deploy each built product (with owner approval), landing pages, analytics, marketing and support
+   agents, all within the approval limits.
 3. **Revenue:** payment integrations (e.g. Stripe), with revenue recorded only from verified payment events.
 4. **Memory and tools:** vector memory per company, more research sources, per-agent tool permissions.
 5. **Scale:** a separate migration-owner database role, rate limits, and multiple workers per company.
