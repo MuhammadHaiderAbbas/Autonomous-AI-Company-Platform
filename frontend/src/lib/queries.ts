@@ -4,12 +4,14 @@ import type {
   Agent,
   Approval,
   AuditEvent,
+  Build,
   Company,
   CompanyOverview,
   CompanySummary,
   Decision,
   Department,
   FinanceReport,
+  GitHubIntegration,
   GlobalOverview,
   Message,
   Opportunity,
@@ -25,6 +27,7 @@ export const keys = {
   approvals: ["approvals"] as const,
   global: ["global"] as const,
   system: ["system"] as const,
+  github: ["integrations", "github"] as const,
 };
 
 export const useCompanies = () => useQuery({ queryKey: keys.companies, queryFn: () => api<CompanySummary[]>("/companies") });
@@ -32,6 +35,8 @@ export const useGlobalOverview = () =>
   useQuery({ queryKey: keys.global, queryFn: () => api<GlobalOverview>("/system/overview"), refetchInterval: 10000 });
 export const useSystemStatus = () =>
   useQuery({ queryKey: keys.system, queryFn: () => api<SystemStatus>("/system/status"), refetchInterval: 15000 });
+export const useGitHub = () =>
+  useQuery({ queryKey: keys.github, queryFn: () => api<GitHubIntegration>("/integrations/github") });
 export const usePendingApprovals = () =>
   useQuery({ queryKey: keys.approvals, queryFn: () => api<Approval[]>("/approvals"), refetchInterval: 10000 });
 
@@ -52,6 +57,11 @@ export const useOpportunities = (id: string) => useQuery(companyQuery<Opportunit
 export const useSources = (id: string) => useQuery(companyQuery<Source[]>(id, "/sources"));
 export const useDecisions = (id: string) => useQuery(companyQuery<Decision[]>(id, "/decisions"));
 export const useProducts = (id: string) => useQuery(companyQuery<Product[]>(id, "/products"));
+export const useBuilds = (id: string) =>
+  useQuery({
+    ...companyQuery<Build[]>(id, "/builds"),
+    refetchInterval: (q) => (q.state.data?.some((b) => b.status === "planning" || b.status === "in_progress") ? 5000 : false),
+  });
 export const useCompanyApprovals = (id: string) => useQuery(companyQuery<Approval[]>(id, "/approvals"));
 export const useFinance = (id: string) => useQuery(companyQuery<FinanceReport>(id, "/finance"));
 export const useMessages = (id: string) => useQuery(companyQuery<Message[]>(id, "/messages"));

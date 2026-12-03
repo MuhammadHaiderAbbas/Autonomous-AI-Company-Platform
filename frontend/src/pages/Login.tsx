@@ -1,4 +1,5 @@
-import { useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent } from "react";
+import { api } from "../lib/api";
 import { Bot } from "lucide-react";
 import { useAuth } from "../lib/auth";
 import { Button, ErrorNote, Field, inputClass } from "../components/ui";
@@ -8,6 +9,11 @@ export default function Login() {
   const [mode, setMode] = useState<"login" | "register">("login");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  const [code, setCode] = useState("");
+  const [registration, setRegistration] = useState<{ open: boolean; code_required: boolean } | null>(null);
+  useEffect(() => {
+    api<{ open: boolean; code_required: boolean }>("/auth/registration").then(setRegistration).catch(() => setRegistration(null));
+  }, []);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<unknown>(null);
 
@@ -16,7 +22,7 @@ export default function Login() {
     setBusy(true);
     setError(null);
     try {
-      await signIn(email, password, mode);
+      await signIn(email, password, mode, code);
     } catch (err) {
       setError(err);
     } finally {
@@ -44,17 +50,23 @@ export default function Login() {
               autoComplete={mode === "login" ? "current-password" : "new-password"} value={password}
               onChange={(e) => setPassword(e.target.value)} />
           </Field>
+          {mode === "register" && registration?.code_required && (
+            <Field label="Registration code" hint="Set by whoever deployed this platform (REGISTRATION_CODE).">
+              <input className={inputClass + " font-mono"} type="password" required autoComplete="off" value={code}
+                onChange={(e) => setCode(e.target.value)} />
+            </Field>
+          )}
           <ErrorNote error={error} />
           <Button type="submit" busy={busy} className="w-full">
             {mode === "login" ? "Sign in" : "Create owner account"}
           </Button>
         </form>
-        <p className="mt-4 text-center text-sm text-slate-500">
+        {(mode === "register" || registration?.open !== false) && <p className="mt-4 text-center text-sm text-slate-500">
           {mode === "login" ? "First time here? " : "Already have an account? "}
           <button className="text-indigo-300 hover:text-indigo-200" onClick={() => setMode(mode === "login" ? "register" : "login")}>
             {mode === "login" ? "Create the owner account" : "Sign in"}
           </button>
-        </p>
+        </p>}
       </div>
     </div>
   );

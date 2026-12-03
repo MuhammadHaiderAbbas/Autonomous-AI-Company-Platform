@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { NavLink, Outlet, useLocation } from "react-router";
-import { Bot, Building2, CheckCircle2, LayoutDashboard, LogOut, Menu, Plus, Server, X } from "lucide-react";
+import { Bot, Building2, CheckCircle2, LayoutDashboard, LogOut, Menu, Plug, Plus, Server, X } from "lucide-react";
 import { useAuth } from "../lib/auth";
 import { useCompanies, usePendingApprovals, useSystemStatus } from "../lib/queries";
 import { Badge, cx } from "./ui";
@@ -59,12 +59,13 @@ export default function Layout() {
         </div>
         <div className="leading-tight">
           <div className="text-sm font-semibold text-slate-50">ACOS</div>
-          <div className="text-[11px] text-slate-500">v0.1.0</div>
+          <div className="text-[11px] text-slate-500">v0.2.0</div>
         </div>
       </div>
       <div className="space-y-0.5">
         <NavItem to="/" end icon={LayoutDashboard} label="Overview" />
         <NavItem to="/approvals" icon={CheckCircle2} label="Approvals" badge={approvals.data?.length} />
+        <NavItem to="/integrations" icon={Plug} label="Integrations" />
         <NavItem to="/system" icon={Server} label="System" />
       </div>
       <div className="min-h-0 flex-1 overflow-y-auto">

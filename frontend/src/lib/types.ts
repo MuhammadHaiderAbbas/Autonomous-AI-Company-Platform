@@ -283,3 +283,70 @@ export interface SystemStatus {
   workers: { worker_id: string; last_seen: string; current_task_id: string | null; processed: number }[];
   environment: string;
 }
+
+export interface GitHubIntegration {
+  provider: "github";
+  connected: boolean;
+  account_login: string | null;
+  token_hint: string | null;
+  updated_at: string | null;
+  warnings: string[];
+}
+
+export interface BuildItem {
+  title: string;
+  description: string;
+  acceptance_criteria: string[];
+  files_hint: string[];
+  status: "pending" | "in_progress" | "in_review" | "done";
+  pr_id?: string;
+}
+
+export interface CodeReview {
+  verdict: "approve" | "request_changes";
+  summary: string;
+  meets_acceptance_criteria: boolean;
+  issues: { severity: "blocker" | "major" | "minor"; file: string; description: string }[];
+  approved: boolean;
+  reviewer: string;
+}
+
+export interface PullRequest {
+  id: string;
+  build_id: string;
+  item_index: number;
+  number: number | null;
+  url: string | null;
+  branch: string;
+  title: string;
+  head_sha: string | null;
+  status: "open" | "ci_running" | "ci_failed" | "ci_passed" | "changes_requested" | "awaiting_approval" | "merged" | "closed";
+  ci_status: string;
+  ci_summary: string | null;
+  ci_url: string | null;
+  review: Partial<CodeReview> | null;
+  files: { path: string; action: "write" | "delete" }[];
+  fix_attempts: number;
+  created_at: string;
+  updated_at: string;
+  merged_at: string | null;
+}
+
+export interface Build {
+  id: string;
+  product_id: string;
+  status: "planning" | "in_progress" | "completed" | "failed" | "cancelled";
+  requested_repo_name: string | null;
+  repo_owner: string | null;
+  private: boolean;
+  repo_full_name: string | null;
+  repo_url: string | null;
+  default_branch: string | null;
+  stack: string | null;
+  summary: string;
+  plan: BuildItem[];
+  created_at: string;
+  updated_at: string;
+  completed_at: string | null;
+  pull_requests: PullRequest[];
+}

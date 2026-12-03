@@ -99,8 +99,8 @@ function AddAgent({ companyId, agents, onDone }: { companyId: string; agents: Ag
     <Card title="Add an agent">
       <form onSubmit={submit} className="grid gap-3 sm:grid-cols-2">
         <p className="text-sm text-slate-500 sm:col-span-2">
-          In v0.1 the built-in pipeline only assigns work to the founding roles. Extra agents are recorded in the
-          organisation and ready for the build phase.
+          The built-in pipelines assign work to the founding roles and, during a build, to the software engineer.
+          Extra agents are recorded in the organisation for future phases.
         </p>
         <Field label="Name"><input className={inputClass} required value={form.name} onChange={set("name")} /></Field>
         <Field label="Title"><input className={inputClass} required minLength={2} value={form.title} onChange={set("title")} placeholder="Backend Developer" /></Field>

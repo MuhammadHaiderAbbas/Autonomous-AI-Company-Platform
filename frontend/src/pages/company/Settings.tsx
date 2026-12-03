@@ -15,6 +15,12 @@ const LIMITS = [
   ["min_evidence_providers", "Minimum independent providers", 1, 3, 2],
 ] as const;
 
+const BUILD_LIMITS = [
+  ["max_build_items", "Pull requests per build", 1, 20, 6],
+  ["max_fix_attempts", "Fix attempts per pull request", 0, 10, 3],
+  ["max_tasks_per_build", "Tasks per build", 10, 500, 80],
+] as const;
+
 function SettingsForm({ company }: { company: Company }) {
   const id = company.id;
   const system = useSystemStatus();
@@ -22,7 +28,8 @@ function SettingsForm({ company }: { company: Company }) {
   const [description, setDescription] = useState(company.description);
   const [objective, setObjective] = useState(company.objective);
   const [limits, setLimits] = useState<Record<string, string>>(() =>
-    Object.fromEntries(LIMITS.map(([k, , , , d]) => [k, String(company.settings[k] ?? d)])));
+    Object.fromEntries([...LIMITS, ...BUILD_LIMITS].map(([k, , , , d]) => [k, String(company.settings[k] ?? d)])));
+  const [autoMerge, setAutoMerge] = useState(company.settings.auto_merge === true);
   const [routes, setRoutes] = useState<Record<string, string>>(() => ({
     strategic: company.settings.ai_routes?.strategic ?? "",
     economy: company.settings.ai_routes?.economy ?? "",
@@ -34,7 +41,7 @@ function SettingsForm({ company }: { company: Company }) {
     const ai_routes = Object.fromEntries(Object.entries(routes).filter(([, v]) => v.trim()).map(([k, v]) => [k, v.trim()]));
     save.mutate({
       name, description, objective,
-      settings: { ...Object.fromEntries(Object.entries(limits).map(([k, v]) => [k, Number(v)])), ai_routes },
+      settings: { ...Object.fromEntries(Object.entries(limits).map(([k, v]) => [k, Number(v)])), ai_routes, auto_merge: autoMerge },
     });
   };
 
@@ -60,6 +67,26 @@ function SettingsForm({ company }: { company: Company }) {
           ))}
         </div>
         <p className="mt-3 text-xs text-slate-500">The AI budget is changed through budget approvals, so every increase is recorded.</p>
+      </Card>
+      <Card title="Build limits" className="xl:col-span-2">
+        <p className="mb-3 text-sm text-slate-400">
+          Limits for the coding agents. When a pull request still fails after its fix attempts, the build pauses and asks you.
+        </p>
+        <div className="grid gap-3 sm:grid-cols-3">
+          {BUILD_LIMITS.map(([key, label, min, max]) => (
+            <Field key={key} label={label}>
+              <input className={inputClass} type="number" required min={min} max={max} value={limits[key]}
+                onChange={(e) => setLimits({ ...limits, [key]: e.target.value })} />
+            </Field>
+          ))}
+        </div>
+        <label className="mt-4 flex items-start gap-2 text-sm text-slate-300">
+          <input type="checkbox" className="mt-0.5 size-4 accent-indigo-500" checked={autoMerge} onChange={(e) => setAutoMerge(e.target.checked)} />
+          <span>
+            Merge automatically once CI passes and the CTO approves
+            <span className="block text-xs text-slate-500">Off by default: you approve every merge. Turning this on lets agents change the default branch without you.</span>
+          </span>
+        </label>
       </Card>
       <Card title="AI model routes" className="xl:col-span-2">
         <p className="mb-3 text-sm text-slate-400">

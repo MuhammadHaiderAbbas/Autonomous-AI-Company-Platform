@@ -6,6 +6,7 @@ import Login from "./pages/Login";
 import Overview from "./pages/Overview";
 import Approvals from "./pages/Approvals";
 import System from "./pages/System";
+import Integrations from "./pages/Integrations";
 import CompanyOverview from "./pages/company/CompanyOverview";
 import Organisation from "./pages/company/Organisation";
 import Tasks from "./pages/company/Tasks";
@@ -25,6 +26,7 @@ export default function App() {
         <Route index element={<Overview />} />
         <Route path="approvals" element={<Approvals />} />
         <Route path="system" element={<System />} />
+        <Route path="integrations" element={<Integrations />} />
         <Route path="companies/:companyId" element={<CompanyLayout />}>
           <Route index element={<CompanyOverview />} />
           <Route path="organisation" element={<Organisation />} />

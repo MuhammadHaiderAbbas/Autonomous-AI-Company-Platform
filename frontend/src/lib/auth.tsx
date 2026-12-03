@@ -4,7 +4,7 @@ import { api, getToken, setToken } from "./api";
 
 interface AuthState {
   token: string | null;
-  signIn: (email: string, password: string, mode: "login" | "register") => Promise<void>;
+  signIn: (email: string, password: string, mode: "login" | "register", code?: string) => Promise<void>;
   signOut: () => void;
 }
 
@@ -26,8 +26,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     return () => window.removeEventListener("acos:logout", onLogout);
   }, [signOut]);
 
-  const signIn = useCallback(async (email: string, password: string, mode: "login" | "register") => {
-    const res = await api<{ access_token: string }>(`/auth/${mode}`, { method: "POST", body: { email, password } });
+  const signIn = useCallback(async (email: string, password: string, mode: "login" | "register", code?: string) => {
+    const body = mode === "register" ? { email, password, registration_code: code || null } : { email, password };
+    const res = await api<{ access_token: string }>(`/auth/${mode}`, { method: "POST", body });
     setToken(res.access_token);
     setTokenState(res.access_token);
   }, []);

@@ -1,9 +1,10 @@
 import { useState } from "react";
-import { useProducts } from "../../lib/queries";
+import { useBuilds, useProducts } from "../../lib/queries";
 import { humanize, isSimulated, money, stripSim, when } from "../../lib/format";
 import type { Product } from "../../lib/types";
 import { Badge, Card, Empty, ErrorNote, List, SimBadge, Spinner, cx } from "../../components/ui";
 import { useCompanyId } from "../../components/CompanyLayout";
+import { BuildView, StartBuild } from "../../components/BuildPanel";
 
 const s = (items?: string[]) => items?.map(stripSim);
 
@@ -134,6 +135,7 @@ function ArchitectureView({ p }: { p: Product }) {
 export default function Products() {
   const id = useCompanyId();
   const products = useProducts(id);
+  const builds = useBuilds(id);
   const [view, setView] = useState<"spec" | "architecture">("spec");
   if (products.isLoading) return <Spinner />;
   if (!products.data?.length) {
@@ -141,8 +143,8 @@ export default function Products() {
       <>
         <ErrorNote error={products.error} />
         <Empty title="No products yet">
-          A product is defined once the CEO selects an opportunity that meets the evidence bar. v0.1 stops at a
-          build-ready specification and architecture; autonomous coding comes in a later version.
+          A product is defined once the CEO selects an opportunity that meets the evidence bar. When its specification
+          and architecture are ready, you can have the coding agents build it in a GitHub repository.
         </Empty>
       </>
     );
@@ -155,6 +157,20 @@ export default function Products() {
             <SimBadge show={isSimulated(p.name) || isSimulated(p.tagline)} /></span>}
           action={<span className="text-xs text-slate-500">{when(p.created_at)}</span>}>
           <p className="mb-4 text-sm text-slate-400">{stripSim(p.tagline)}</p>
+          {(() => {
+            const latest = builds.data?.find((b) => b.product_id === p.id);
+            const showLatest = latest && latest.status !== "cancelled";
+            return (
+              <div className="mb-5 space-y-3">
+                {showLatest && <BuildView companyId={id} build={latest} />}
+                {p.status === "ready_for_build" && !showLatest && <StartBuild companyId={id} product={p} />}
+                {latest?.status === "cancelled" && (
+                  <p className="text-xs text-slate-500">The last build was cancelled {when(latest.completed_at)}
+                    {latest.repo_full_name && <> (repository {latest.repo_full_name} was kept)</>}.</p>
+                )}
+              </div>
+            );
+          })()}
           <div className="mb-4 flex gap-1">
             {(["spec", "architecture"] as const).map((v) => (
               <button key={v} onClick={() => setView(v)}

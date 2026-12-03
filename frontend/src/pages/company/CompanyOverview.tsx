@@ -10,7 +10,7 @@ import ActivityFeed from "../../components/ActivityFeed";
 import DecisionCard from "../../components/DecisionCard";
 import ApprovalCard from "../../components/ApprovalCard";
 
-const STAGES = ["founding", "planning", "research", "product_definition", "build_ready"];
+const STAGES = ["founding", "planning", "research", "product_definition", "build_ready", "building", "built"];
 
 function StageStepper({ stage }: { stage: string }) {
   const current = Math.max(0, STAGES.indexOf(stage));
@@ -61,8 +61,8 @@ export default function CompanyOverview() {
           <div className="flex gap-2">
             {c.status === "idle" && (
               <Button onClick={() => control.mutate("start")} busy={control.isPending}>
-                {c.stage === "build_ready" ? <RotateCcw className="size-4" /> : <Play className="size-4" />}
-                {c.stage === "build_ready" ? "Start next cycle" : "Start"}
+                {c.stage === "build_ready" || c.stage === "built" ? <RotateCcw className="size-4" /> : <Play className="size-4" />}
+                {c.stage === "build_ready" || c.stage === "built" ? "Start next research cycle" : "Start"}
               </Button>
             )}
             {c.status === "running" && (
