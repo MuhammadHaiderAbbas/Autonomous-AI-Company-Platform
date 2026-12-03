@@ -103,9 +103,11 @@ class MockProvider:
         by_provider: dict[str, list[str]] = {}
         for s in sources:
             by_provider.setdefault(s["provider"], []).append(s["ref"])
-        # Lead opportunity cites one source from each provider (up to 3) so it can meet the evidence rule.
-        lead_refs = [refs[0] for refs in by_provider.values()][:3]
+        # The lead opportunity cites one source from each provider first, then fills up to three citations, so it can
+        # meet the evidence rules whenever the fetched sources allow it (and only then).
         all_refs = [s["ref"] for s in sources]
+        lead_refs = [refs[0] for refs in by_provider.values()][:3]
+        lead_refs += [r for r in all_refs if r not in lead_refs][: 3 - len(lead_refs)]
         opportunities = []
         for i in range(3):
             category, title, problem, customer = _ARCHETYPES[(seed + i) % len(_ARCHETYPES)]

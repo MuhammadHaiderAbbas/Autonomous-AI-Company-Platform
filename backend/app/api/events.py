@@ -21,6 +21,7 @@ router = APIRouter(tags=["events"])
 POLL_SECONDS = 1.5
 # Identity values can commit out of order, so re-read a small window behind the cursor and de-duplicate.
 LOOKBACK = 50
+INITIAL_HISTORY = 50
 
 
 @router.get("/companies/{company_id}/events")
@@ -30,6 +31,14 @@ async def company_events(company_id: uuid.UUID, request: Request, after_id: int 
         if (await session.execute(select(Company.id).where(Company.id == company_id))).scalar_one_or_none() is None:
             raise HTTPException(status.HTTP_404_NOT_FOUND, "Company not found")
 
+        if after_id == 0:
+            # A new connection starts with recent history only, not the whole log.
+            recent = (await session.execute(
+                select(AuditLog.id).where(AuditLog.company_id == company_id)
+                .order_by(AuditLog.id.desc()).offset(INITIAL_HISTORY - 1).limit(1)
+            )).scalar_one_or_none()
+            after_id = recent - 1 if recent else 0
+
     async def stream() -> AsyncIterator[str]:
         cursor, sent = after_id, set()
         yield "retry: 3000\n\n"
@@ -38,7 +47,7 @@ async def company_events(company_id: uuid.UUID, request: Request, after_id: int 
             async with new_session(Scope(user_id=user_id, company_id=company_id)) as session:
                 rows = (await session.execute(
                     select(AuditLog).where(AuditLog.company_id == company_id,
-                                           AuditLog.id > max(0, cursor - LOOKBACK))
+                                           AuditLog.id > max(after_id, cursor - LOOKBACK))
                     .order_by(AuditLog.id).limit(200)
                 )).scalars().all()
             for row in rows:
