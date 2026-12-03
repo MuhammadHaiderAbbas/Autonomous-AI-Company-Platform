@@ -1,0 +1,79 @@
+# ACOS: database, API, background worker and web dashboard.
+#   cp .env.example .env   # then set JWT_SECRET and the two database passwords
+#   docker compose up --build
+# Dashboard: http://localhost:8080
+
+name: acos
+
+x-backend-env: &backend-env
+  ENVIRONMENT: ${ENVIRONMENT:-production}
+  DATABASE_URL: postgresql+asyncpg://acos:${ACOS_DB_PASSWORD:?set ACOS_DB_PASSWORD in .env}@db:5432/acos
+  JWT_SECRET: ${JWT_SECRET:?set JWT_SECRET in .env}
+  ALLOW_REGISTRATION: ${ALLOW_REGISTRATION:-false}
+  CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:8080}
+  AI_ROUTE_STRATEGIC: ${AI_ROUTE_STRATEGIC:-mock:mock-strategic}
+  AI_ROUTE_ECONOMY: ${AI_ROUTE_ECONOMY:-mock:mock-economy}
+  ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+  OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+  OPENAI_COMPATIBLE_BASE_URL: ${OPENAI_COMPATIBLE_BASE_URL:-}
+  OPENAI_COMPATIBLE_API_KEY: ${OPENAI_COMPATIBLE_API_KEY:-}
+  OLLAMA_BASE_URL: ${OLLAMA_BASE_URL:-http://host.docker.internal:11434}
+  MODEL_PRICES_JSON: ${MODEL_PRICES_JSON:-}
+  USD_TO_GBP: ${USD_TO_GBP:-0.80}
+  RESEARCH_PROVIDERS: ${RESEARCH_PROVIDERS:-hackernews,github,stackexchange}
+  GITHUB_TOKEN: ${GITHUB_TOKEN:-}
+
+services:
+  db:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+      ACOS_DB_PASSWORD: ${ACOS_DB_PASSWORD:?set ACOS_DB_PASSWORD in .env}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./deploy/postgres-init.sh:/docker-entrypoint-initdb.d/10-acos.sh:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U postgres -d acos"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  api:
+    build: ./backend
+    restart: unless-stopped
+    environment: *backend-env
+    depends_on:
+      db:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/api/v1/health')"]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+
+  worker:
+    build: ./backend
+    restart: unless-stopped
+    command: ["python", "-m", "app.orchestration.worker"]
+    environment: *backend-env
+    depends_on:
+      api:
+        condition: service_healthy  # the API applies migrations first
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+
+  web:
+    build: ./frontend
+    restart: unless-stopped
+    ports:
+      - "${WEB_PORT:-8080}:80"
+    depends_on:
+      api:
+        condition: service_healthy
+
+volumes:
+  pgdata:
