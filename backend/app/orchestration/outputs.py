@@ -1,0 +1,181 @@
+"""Structured outputs that agents must return. Every model response is validated against one of these
+before anything is written to the database, so agents cannot invent fields or skip required ones."""
+
+from __future__ import annotations
+
+from typing import Literal
+
+from pydantic import BaseModel, Field
+
+# Opportunity evaluation weights (sum to 1.0). Every rating is 0-100 where HIGHER IS MORE FAVOURABLE,
+# so for operating costs and security/legal risk a high rating means low cost and low risk.
+CRITERIA_WEIGHTS: dict[str, float] = {
+    "market_demand": 0.20,
+    "problem_severity": 0.15,
+    "revenue_potential": 0.15,
+    "competition_differentiation": 0.10,
+    "development_feasibility": 0.15,
+    "operating_costs": 0.10,
+    "acquisition_feasibility": 0.10,
+    "security_legal_risk": 0.05,
+}
+
+ResearchProvider = Literal["hackernews", "github", "stackexchange"]
+
+
+class ResearchBrief(BaseModel):
+    focus_categories: list[str] = Field(description="IT market categories to investigate")
+    key_questions: list[str] = Field(description="Questions the research must answer")
+    exclusions: list[str] = Field(description="Areas to avoid, with reasons")
+
+
+class CEOPlan(BaseModel):
+    situation_summary: str
+    strategy: str
+    research_brief: ResearchBrief
+    success_criteria: list[str]
+    notes_for_owner: str
+
+
+class SearchQuery(BaseModel):
+    source: ResearchProvider
+    query: str = Field(description="Short keyword query, 2-6 words")
+    rationale: str
+
+
+class ResearchQueries(BaseModel):
+    queries: list[SearchQuery]
+
+
+class EvidenceCitation(BaseModel):
+    source_ref: str = Field(description="Reference of a source given to you, e.g. S3")
+    supports: str = Field(description="What this source shows that supports the opportunity")
+
+
+class Ratings(BaseModel):
+    market_demand: int = Field(ge=0, le=100)
+    problem_severity: int = Field(ge=0, le=100)
+    revenue_potential: int = Field(ge=0, le=100)
+    competition_differentiation: int = Field(ge=0, le=100)
+    development_feasibility: int = Field(ge=0, le=100)
+    operating_costs: int = Field(ge=0, le=100)
+    acquisition_feasibility: int = Field(ge=0, le=100)
+    security_legal_risk: int = Field(ge=0, le=100)
+
+
+class OpportunityProposal(BaseModel):
+    title: str
+    category: str
+    problem: str
+    target_customer: str
+    proposed_solution: str
+    mvp_description: str
+    mvp_feasible: bool
+    ratings: Ratings
+    evidence: list[EvidenceCitation]
+    critical_risks: list[str] = Field(description="Unresolved critical legal or security issues only")
+    assumptions: list[str]
+    uncertainty: str
+
+
+class ResearchFindings(BaseModel):
+    market_summary: str
+    opportunities: list[OpportunityProposal]
+
+
+class CEOEvaluation(BaseModel):
+    action: Literal["select", "continue_research"]
+    selected_opportunity_ref: str = Field(description="e.g. O2 when action is select, otherwise empty")
+    rationale: str
+    product_name: str
+    product_tagline: str
+    next_research_brief: ResearchBrief
+    risks_accepted: list[str]
+
+
+class Segment(BaseModel):
+    segment: str
+    pains: list[str]
+
+
+class UserStory(BaseModel):
+    as_a: str
+    i_want: str
+    so_that: str
+    acceptance_criteria: list[str]
+
+
+class PricePoint(BaseModel):
+    tier: str
+    price_gbp_per_month: float = Field(ge=0)
+    includes: list[str]
+
+
+class PricingHypothesis(BaseModel):
+    model: str
+    price_points: list[PricePoint]
+    rationale: str
+
+
+class ProductSpec(BaseModel):
+    name: str
+    tagline: str
+    problem_statement: str
+    target_users: list[Segment]
+    value_proposition: str
+    mvp_scope: list[str]
+    out_of_scope: list[str]
+    user_stories: list[UserStory]
+    pricing_hypothesis: PricingHypothesis
+    success_metrics: list[str]
+    risks: list[str]
+
+
+class Component(BaseModel):
+    name: str
+    responsibility: str
+    technology: str
+
+
+class DataEntity(BaseModel):
+    name: str
+    fields: list[str]
+
+
+class Endpoint(BaseModel):
+    method: str
+    path: str
+    purpose: str
+
+
+class Milestone(BaseModel):
+    name: str
+    deliverables: list[str]
+
+
+class Architecture(BaseModel):
+    summary: str
+    components: list[Component]
+    data_entities: list[DataEntity]
+    api_endpoints: list[Endpoint]
+    infrastructure: str
+    estimated_monthly_cost_gbp: float = Field(ge=0)
+    security_considerations: list[str]
+    build_plan: list[Milestone]
+    open_questions: list[str]
+
+
+class FinanceReview(BaseModel):
+    summary: str
+    spend_assessment: str
+    forecast_next_cycle_gbp: float = Field(ge=0)
+    forecast_basis: str
+    recommendations: list[str]
+
+
+class CycleReview(BaseModel):
+    company_report: str
+    achievements: list[str]
+    open_risks: list[str]
+    next_objective: str
+    recommended_next_phase: str

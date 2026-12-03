@@ -1,0 +1,312 @@
+"""API request and response models."""
+
+from __future__ import annotations
+
+import uuid
+from datetime import datetime
+from decimal import Decimal
+from typing import Any, Literal
+
+from pydantic import BaseModel, ConfigDict, EmailStr, Field
+
+
+class ORM(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+
+# Auth ------------------------------------------------------------------------------------------------
+
+
+class Credentials(BaseModel):
+    email: EmailStr
+    password: str = Field(min_length=10, max_length=200)
+
+
+class LoginRequest(BaseModel):
+    email: EmailStr
+    password: str = Field(max_length=200)
+
+
+class TokenResponse(BaseModel):
+    access_token: str
+    token_type: str = "bearer"
+
+
+class UserOut(ORM):
+    id: uuid.UUID
+    email: str
+    role: str
+    created_at: datetime
+
+
+# Companies -------------------------------------------------------------------------------------------
+
+
+class CompanySettingsIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    max_research_rounds: int | None = Field(default=None, ge=1, le=10)
+    max_tasks_per_cycle: int | None = Field(default=None, ge=5, le=200)
+    max_task_depth: int | None = Field(default=None, ge=3, le=50)
+    max_task_attempts: int | None = Field(default=None, ge=1, le=10)
+    min_opportunity_score: int | None = Field(default=None, ge=0, le=100)
+    min_evidence_sources: int | None = Field(default=None, ge=1, le=10)
+    min_evidence_providers: int | None = Field(default=None, ge=1, le=3)
+    ai_routes: dict[Literal["strategic", "economy"], str] | None = None
+
+    def as_dict(self) -> dict[str, Any]:
+        return self.model_dump(exclude_none=True)
+
+
+class CompanyCreate(BaseModel):
+    name: str = Field(min_length=2, max_length=120)
+    description: str = Field(default="", max_length=2000)
+    objective: str = Field(default="", max_length=4000)
+    ai_budget_limit: Decimal = Field(default=Decimal("5"), ge=0, le=Decimal("10000"))
+    settings: CompanySettingsIn = Field(default_factory=CompanySettingsIn)
+
+
+class CompanyUpdate(BaseModel):
+    name: str | None = Field(default=None, min_length=2, max_length=120)
+    description: str | None = Field(default=None, max_length=2000)
+    objective: str | None = Field(default=None, max_length=4000)
+    settings: CompanySettingsIn | None = None
+
+
+class StartRequest(BaseModel):
+    objective: str | None = Field(default=None, max_length=4000)
+
+
+class CompanyOut(ORM):
+    id: uuid.UUID
+    name: str
+    slug: str
+    description: str
+    objective: str
+    industry: str
+    status: str
+    pause_reason: str | None
+    stage: str
+    autonomy_level: str
+    ai_budget_limit: Decimal
+    ai_spend: Decimal
+    currency: str
+    settings: dict[str, Any]
+    current_cycle_id: uuid.UUID | None
+    created_at: datetime
+    updated_at: datetime
+
+
+class CompanySummary(CompanyOut):
+    agent_count: int = 0
+    active_tasks: int = 0
+    pending_approvals: int = 0
+    product_count: int = 0
+
+
+# Agents ----------------------------------------------------------------------------------------------
+
+
+class DepartmentOut(ORM):
+    id: uuid.UUID
+    key: str
+    name: str
+    description: str
+
+
+class AgentOut(ORM):
+    id: uuid.UUID
+    department_id: uuid.UUID | None
+    manager_id: uuid.UUID | None
+    name: str
+    role: str
+    title: str
+    level: str
+    model_tier: str
+    model_route: str | None
+    system_prompt: str
+    responsibilities: list[str]
+    status: str
+    max_tokens_per_task: int
+    tasks_completed: int
+    tasks_failed: int
+    created_at: datetime
+    last_active_at: datetime | None
+
+
+class AgentCreate(BaseModel):
+    name: str = Field(min_length=1, max_length=100)
+    role: str = Field(pattern=r"^[a-z][a-z0-9_]{1,59}$")
+    title: str = Field(min_length=2, max_length=120)
+    department_key: str = Field(pattern=r"^[a-z][a-z0-9_]{1,49}$")
+    department_name: str | None = Field(default=None, max_length=100)
+    manager_id: uuid.UUID | None = None
+    level: Literal["director", "specialist"] = "specialist"
+    model_tier: Literal["strategic", "economy"] = "economy"
+    instructions: str = Field(min_length=10, max_length=4000)
+    responsibilities: list[str] = Field(default_factory=list, max_length=20)
+
+
+class AgentUpdate(BaseModel):
+    status: Literal["idle", "disabled"] | None = None
+    model_tier: Literal["strategic", "economy"] | None = None
+    model_route: str | None = Field(default=None, max_length=300)
+    max_tokens_per_task: int | None = Field(default=None, ge=1000, le=5_000_000)
+
+
+# Work ------------------------------------------------------------------------------------------------
+
+
+class TaskOut(ORM):
+    id: uuid.UUID
+    cycle_id: uuid.UUID | None
+    parent_task_id: uuid.UUID | None
+    assigned_agent_id: uuid.UUID | None
+    created_by_agent_id: uuid.UUID | None
+    kind: str
+    title: str
+    objective: str
+    acceptance_criteria: list[str]
+    priority: int
+    status: str
+    depth: int
+    input: dict[str, Any]
+    output: dict[str, Any]
+    error: str | None
+    attempts: int
+    max_attempts: int
+    run_after: datetime
+    started_at: datetime | None
+    completed_at: datetime | None
+    created_at: datetime
+
+
+class OwnerTaskCreate(BaseModel):
+    kind: Literal["research.discover", "finance.review"]
+    focus_categories: list[str] = Field(default_factory=list, max_length=6)
+    key_questions: list[str] = Field(default_factory=list, max_length=10)
+
+
+class MessageOut(ORM):
+    id: uuid.UUID
+    task_id: uuid.UUID | None
+    sender_agent_id: uuid.UUID | None
+    recipient_agent_id: uuid.UUID | None
+    message_type: str
+    priority: str
+    payload: dict[str, Any]
+    requires_response: bool
+    created_at: datetime
+
+
+class SourceOut(ORM):
+    id: uuid.UUID
+    task_id: uuid.UUID | None
+    provider: str
+    query: str
+    url: str
+    title: str
+    snippet: str
+    metrics: dict[str, Any]
+    published_at: datetime | None
+    fetched_at: datetime
+
+
+class OpportunityOut(ORM):
+    id: uuid.UUID
+    task_id: uuid.UUID | None
+    research_round: int
+    title: str
+    category: str
+    problem: str
+    target_customer: str
+    proposed_solution: str
+    mvp_description: str
+    mvp_feasible: bool
+    ratings: dict[str, Any]
+    score: Decimal
+    evidence: list[dict[str, Any]]
+    verified_source_count: int
+    distinct_providers: int
+    critical_risks: list[str]
+    assumptions: list[str]
+    uncertainty: str
+    qualifies: bool
+    disqualification_reasons: list[str]
+    status: str
+    created_at: datetime
+
+
+class DecisionOut(ORM):
+    id: uuid.UUID
+    company_id: uuid.UUID
+    agent_id: uuid.UUID | None
+    task_id: uuid.UUID | None
+    decision_type: str
+    title: str
+    rationale: str
+    decision: dict[str, Any]
+    evidence: list[Any]
+    risk_level: str
+    created_at: datetime
+
+
+class ProductOut(ORM):
+    id: uuid.UUID
+    opportunity_id: uuid.UUID | None
+    name: str
+    tagline: str
+    status: str
+    spec: dict[str, Any]
+    architecture: dict[str, Any]
+    created_at: datetime
+    updated_at: datetime
+
+
+class ApprovalOut(ORM):
+    id: uuid.UUID
+    company_id: uuid.UUID
+    requested_by_agent_id: uuid.UUID | None
+    task_id: uuid.UUID | None
+    action_type: str
+    title: str
+    description: str
+    action_payload: dict[str, Any]
+    status: str
+    resolution_note: str | None
+    created_at: datetime
+    resolved_at: datetime | None
+
+
+class ApprovalDecision(BaseModel):
+    note: str | None = Field(default=None, max_length=2000)
+    amount: Decimal | None = Field(default=None, gt=0, le=Decimal("10000"))
+
+
+class UsageOut(ORM):
+    id: uuid.UUID
+    agent_id: uuid.UUID | None
+    task_id: uuid.UUID | None
+    purpose: str
+    provider: str
+    model: str
+    input_tokens: int
+    output_tokens: int
+    cost: Decimal
+    latency_ms: int
+    success: bool
+    error: str | None
+    created_at: datetime
+
+
+class AuditOut(ORM):
+    id: int
+    company_id: uuid.UUID | None
+    actor_type: str
+    actor_id: uuid.UUID | None
+    actor_name: str
+    action: str
+    resource_type: str | None
+    resource_id: str | None
+    summary: str
+    metadata: dict[str, Any] = Field(validation_alias="metadata_")
+    created_at: datetime

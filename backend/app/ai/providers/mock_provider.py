@@ -1,0 +1,215 @@
+"""Offline simulation provider.
+
+Lets the whole platform run end to end at zero cost and without API keys (development, demos, tests).
+Its outputs are deterministic, schema-valid and clearly labelled "[Simulated]" so they can never be
+mistaken for real model analysis. Research *sources* are still fetched from the real web APIs; only the
+model reasoning is simulated.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+from typing import Any
+
+from app.ai.types import LLMRequest, LLMResult, ProviderError
+from app.orchestration import outputs as o
+
+SIM = "[Simulated] "
+
+_ARCHETYPES = [
+    ("Infrastructure monitoring", "Uptime and cron-job monitoring for small engineering teams",
+     "Small teams discover broken scheduled jobs and outages from customers instead of alerts.",
+     "Engineering leads at startups with 2-20 developers"),
+    ("Developer tools", "Flaky test detector for CI pipelines",
+     "Intermittently failing tests waste CI minutes and erode trust in the test suite.",
+     "Developer productivity owners at software companies"),
+    ("Cybersecurity", "Secrets-leak scanner for small development teams",
+     "API keys and credentials are committed to repositories and discovered too late.",
+     "CTOs of small SaaS companies without a security team"),
+    ("Data analytics", "Plain-language reporting on top of Postgres",
+     "Non-technical staff wait days for engineers to write ad-hoc SQL reports.",
+     "Operations managers at SMEs that run on PostgreSQL"),
+    ("AI workflow automation", "Inbox triage assistant for IT support desks",
+     "Support desks spend hours manually sorting and routing repetitive tickets.",
+     "IT support managers at companies with 50-500 staff"),
+    ("Cloud computing", "Cloud cost anomaly alerts for startups",
+     "Unexpected cloud bills are noticed only at month end.",
+     "Founders and engineering managers at cloud-native startups"),
+]
+
+
+def _seed(*parts: Any) -> int:
+    return int(hashlib.sha256("|".join(str(p) for p in parts).encode()).hexdigest()[:8], 16)
+
+
+class MockProvider:
+    name = "mock"
+
+    def is_configured(self) -> bool:
+        return True
+
+    async def health_check(self) -> bool:
+        return True
+
+    async def generate(self, request: LLMRequest, model: str) -> LLMResult:
+        builder = getattr(self, "_" + request.purpose.replace(".", "_"), None)
+        if builder is None:
+            raise ProviderError(f"simulation provider has no generator for purpose '{request.purpose}'")
+        result = builder(request.hints)
+        text = json.dumps(result.model_dump() if hasattr(result, "model_dump") else result)
+        return LLMResult(
+            text=text,
+            input_tokens=max(1, len(request.system + request.prompt) // 4),
+            output_tokens=max(1, len(text) // 4),
+            provider=self.name,
+            model=model,
+            stop_reason="end_turn",
+            latency_ms=5,
+        )
+
+    # --- generators, one per purpose -------------------------------------------------------------
+
+    def _ceo_plan(self, h: dict) -> o.CEOPlan:
+        start = _seed(h.get("company_name"), "plan") % len(_ARCHETYPES)
+        focus = [_ARCHETYPES[(start + i) % len(_ARCHETYPES)][0] for i in range(3)]
+        return o.CEOPlan(
+            situation_summary=SIM + f"{h.get('company_name')} has no product yet and a small AI budget.",
+            strategy=SIM + "Find a narrow, evidenced IT problem we can solve with a low-cost SaaS MVP.",
+            research_brief=o.ResearchBrief(
+                focus_categories=focus,
+                key_questions=[SIM + "Which pains appear repeatedly in developer communities?",
+                               SIM + "How crowded is the existing tooling?"],
+                exclusions=[SIM + "Regulated sectors (health, finance) that need legal review first"],
+            ),
+            success_criteria=[SIM + "One opportunity scoring at least 70 with evidence from 2+ providers"],
+            notes_for_owner=SIM + "Simulation mode: configure a real AI provider for genuine analysis.",
+        )
+
+    def _research_queries(self, h: dict) -> o.ResearchQueries:
+        providers = h.get("providers") or ["github"]
+        queries = []
+        for i, category in enumerate(h.get("focus_categories") or ["developer tools"]):
+            for provider in providers:
+                queries.append(o.SearchQuery(source=provider, query=category.lower()[:60],
+                                             rationale=SIM + f"Signal for {category}"))
+            if i >= 1:
+                break
+        return o.ResearchQueries(queries=queries[:8])
+
+    def _research_findings(self, h: dict) -> o.ResearchFindings:
+        sources: list[dict] = h.get("sources") or []
+        seed = _seed(h.get("company_name"), h.get("round"))
+        by_provider: dict[str, list[str]] = {}
+        for s in sources:
+            by_provider.setdefault(s["provider"], []).append(s["ref"])
+        # Lead opportunity cites one source from each provider (up to 3) so it can meet the evidence rule.
+        lead_refs = [refs[0] for refs in by_provider.values()][:3]
+        all_refs = [s["ref"] for s in sources]
+        opportunities = []
+        for i in range(3):
+            category, title, problem, customer = _ARCHETYPES[(seed + i) % len(_ARCHETYPES)]
+            lead = i == 0
+            base = 74 + seed % 8 if lead else 52 + (seed + i) % 14
+            refs = lead_refs if lead else all_refs[i : i + 1]
+            opportunities.append(
+                o.OpportunityProposal(
+                    title=SIM + title,
+                    category=category,
+                    problem=SIM + problem,
+                    target_customer=customer,
+                    proposed_solution=SIM + f"A focused SaaS product: {title.lower()}.",
+                    mvp_description=SIM + "Web dashboard, one integration, email alerts, Stripe-ready pricing page.",
+                    mvp_feasible=True,
+                    ratings=o.Ratings(
+                        market_demand=min(100, base + 4), problem_severity=base, revenue_potential=base - 2,
+                        competition_differentiation=base - 8, development_feasibility=min(100, base + 10),
+                        operating_costs=min(100, base + 6), acquisition_feasibility=base - 4,
+                        security_legal_risk=min(100, base + 8),
+                    ),
+                    evidence=[o.EvidenceCitation(source_ref=r, supports=SIM + "Shows related demand or tooling")
+                              for r in refs],
+                    critical_risks=[],
+                    assumptions=[SIM + "Teams will pay a small monthly fee for this"],
+                    uncertainty=SIM + "Demand signals are indirect; willingness to pay is unverified.",
+                )
+            )
+        return o.ResearchFindings(market_summary=SIM + f"Reviewed {len(sources)} sources.", opportunities=opportunities)
+
+    def _ceo_evaluate(self, h: dict) -> o.CEOEvaluation:
+        candidates = sorted((x for x in h.get("opportunities", []) if x["qualifies"]),
+                            key=lambda x: -x["score"])
+        brief = o.ResearchBrief(focus_categories=["Developer tools", "Cybersecurity"],
+                                key_questions=[SIM + "Where is evidence stronger?"], exclusions=[])
+        if candidates:
+            best = candidates[0]
+            name = best["title"].replace(SIM, "").split(" for ")[0][:40] or "Product"
+            return o.CEOEvaluation(
+                action="select", selected_opportunity_ref=best["ref"],
+                rationale=SIM + f"{best['ref']} has the highest evidenced score ({best['score']}).",
+                product_name=name, product_tagline=SIM + best["title"].replace(SIM, ""),
+                next_research_brief=brief, risks_accepted=[SIM + "Willingness to pay not yet validated"],
+            )
+        return o.CEOEvaluation(
+            action="continue_research", selected_opportunity_ref="",
+            rationale=SIM + "No opportunity met the evidence and score threshold.",
+            product_name="", product_tagline="", next_research_brief=brief, risks_accepted=[],
+        )
+
+    def _product_spec(self, h: dict) -> o.ProductSpec:
+        name = h.get("product_name") or "Product"
+        return o.ProductSpec(
+            name=name,
+            tagline=h.get("tagline") or SIM + name,
+            problem_statement=SIM + (h.get("problem") or "Customers lack a simple tool for this job."),
+            target_users=[o.Segment(segment=h.get("target_customer") or "Small software teams",
+                                    pains=[SIM + "Manual work", SIM + "Late discovery of problems"])],
+            value_proposition=SIM + "Set up in five minutes; know about problems before customers do.",
+            mvp_scope=[SIM + "Sign-up and team workspace", SIM + "Core monitoring check", SIM + "Email alerts"],
+            out_of_scope=[SIM + "Mobile apps", SIM + "Enterprise SSO"],
+            user_stories=[o.UserStory(as_a="team lead", i_want="to get alerted when a check fails",
+                                      so_that="I can fix issues before customers notice",
+                                      acceptance_criteria=["Alert email sent within 2 minutes of failure"])],
+            pricing_hypothesis=o.PricingHypothesis(
+                model="Monthly subscription",
+                price_points=[o.PricePoint(tier="Starter", price_gbp_per_month=9, includes=["10 checks"]),
+                              o.PricePoint(tier="Team", price_gbp_per_month=29, includes=["100 checks"])],
+                rationale=SIM + "Priced below established competitors to win small teams.",
+            ),
+            success_metrics=[SIM + "20 active teams within 60 days of launch"],
+            risks=[SIM + "Established competitors with free tiers"],
+        )
+
+    def _cto_architecture(self, h: dict) -> o.Architecture:
+        return o.Architecture(
+            summary=SIM + f"Modular monolith for {h.get('product_name')}: FastAPI, PostgreSQL, React.",
+            components=[o.Component(name="API", responsibility="Accounts, checks, alerts", technology="FastAPI"),
+                        o.Component(name="Scheduler", responsibility="Runs checks", technology="Python worker"),
+                        o.Component(name="Web app", responsibility="Dashboard", technology="React + Vite")],
+            data_entities=[o.DataEntity(name="Team", fields=["id", "name", "plan"]),
+                           o.DataEntity(name="Check", fields=["id", "team_id", "target", "interval"])],
+            api_endpoints=[o.Endpoint(method="POST", path="/api/v1/checks", purpose="Create a check")],
+            infrastructure=SIM + "Single container on a free-tier host plus managed PostgreSQL.",
+            estimated_monthly_cost_gbp=0,
+            security_considerations=[SIM + "Tenant isolation per team", SIM + "Rate-limit public endpoints"],
+            build_plan=[o.Milestone(name="MVP", deliverables=[SIM + "Accounts", SIM + "Checks", SIM + "Alerts"])],
+            open_questions=[SIM + "Which integrations do early customers need first?"],
+        )
+
+    def _finance_review(self, h: dict) -> o.FinanceReview:
+        return o.FinanceReview(
+            summary=SIM + f"Spent {h.get('spend')} of a {h.get('budget')} AI budget.",
+            spend_assessment=SIM + "Spend is within budget (simulation provider costs nothing).",
+            forecast_next_cycle_gbp=0,
+            forecast_basis=SIM + "Simulation mode has zero model cost.",
+            recommendations=[SIM + "Use the economy model tier for research extraction."],
+        )
+
+    def _ceo_review(self, h: dict) -> o.CycleReview:
+        return o.CycleReview(
+            company_report=SIM + f"Cycle complete: {h.get('product_name')} is specified and architected.",
+            achievements=[SIM + "Selected an evidenced opportunity", SIM + "Product spec and architecture ready"],
+            open_risks=[SIM + "No customer interviews yet"],
+            next_objective=SIM + f"Build the {h.get('product_name')} MVP and validate with 5 design partners.",
+            recommended_next_phase="build",
+        )

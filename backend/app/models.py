@@ -1,0 +1,268 @@
+"""SQLAlchemy models. The schema itself (constraints, RLS policies, triggers) lives in migrations/."""
+
+from __future__ import annotations
+
+import uuid
+from datetime import UTC, datetime
+from decimal import Decimal
+from typing import Any
+
+from sqlalchemy import BigInteger, Boolean, DateTime, ForeignKey, Integer, Numeric, String, Text, func
+from sqlalchemy.dialects.postgresql import JSONB, UUID
+from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
+
+
+class Base(DeclarativeBase):
+    pass
+
+
+def _utcnow() -> datetime:
+    return datetime.now(UTC)
+
+
+def _uuid_pk() -> Mapped[uuid.UUID]:
+    return mapped_column(UUID(as_uuid=True), primary_key=True, server_default=func.gen_random_uuid())
+
+
+def _created() -> Mapped[datetime]:
+    return mapped_column(DateTime(timezone=True), server_default=func.now(), nullable=False)
+
+
+class User(Base):
+    __tablename__ = "users"
+    id: Mapped[uuid.UUID] = _uuid_pk()
+    email: Mapped[str] = mapped_column(String(255), unique=True)
+    password_hash: Mapped[str] = mapped_column(Text)
+    role: Mapped[str] = mapped_column(String(30), server_default="owner")
+    is_active: Mapped[bool] = mapped_column(Boolean, server_default="true")
+    created_at: Mapped[datetime] = _created()
+
+
+class Company(Base):
+    __tablename__ = "companies"
+    id: Mapped[uuid.UUID] = _uuid_pk()
+    owner_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("users.id"))
+    name: Mapped[str] = mapped_column(String(255))
+    slug: Mapped[str] = mapped_column(String(100))
+    description: Mapped[str] = mapped_column(Text, server_default="")
+    objective: Mapped[str] = mapped_column(Text, server_default="")
+    industry: Mapped[str] = mapped_column(String(100), server_default="information_technology")
+    status: Mapped[str] = mapped_column(String(30), server_default="idle")
+    pause_reason: Mapped[str | None] = mapped_column(String(50))
+    stage: Mapped[str] = mapped_column(String(40), server_default="founding")
+    autonomy_level: Mapped[str] = mapped_column(String(30), server_default="bounded")
+    ai_budget_limit: Mapped[Decimal] = mapped_column(Numeric(12, 4))
+    ai_spend: Mapped[Decimal] = mapped_column(Numeric(12, 6), server_default="0")
+    currency: Mapped[str] = mapped_column(String(3), server_default="GBP")
+    settings: Mapped[dict[str, Any]] = mapped_column(JSONB, server_default="{}")
+    current_cycle_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
+    created_at: Mapped[datetime] = _created()
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), onupdate=_utcnow
+    )
+
+
+class Department(Base):
+    __tablename__ = "departments"
+    id: Mapped[uuid.UUID] = _uuid_pk()
+    company_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("companies.id"))
+    key: Mapped[str] = mapped_column(String(50))
+    name: Mapped[str] = mapped_column(String(100))
+    description: Mapped[str] = mapped_column(Text, server_default="")
+    created_at: Mapped[datetime] = _created()
+
+
+class Agent(Base):
+    __tablename__ = "agents"
+    id: Mapped[uuid.UUID] = _uuid_pk()
+    company_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("companies.id"))
+    department_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
+    manager_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
+    name: Mapped[str] = mapped_column(String(100))
+    role: Mapped[str] = mapped_column(String(60))
+    title: Mapped[str] = mapped_column(String(120))
+    level: Mapped[str] = mapped_column(String(20), server_default="specialist")
+    model_tier: Mapped[str] = mapped_column(String(20), server_default="economy")
+    model_route: Mapped[str | None] = mapped_column(String(300))
+    system_prompt: Mapped[str] = mapped_column(Text, server_default="")
+    responsibilities: Mapped[list[str]] = mapped_column(JSONB, server_default="[]")
+    status: Mapped[str] = mapped_column(String(30), server_default="idle")
+    max_tokens_per_task: Mapped[int] = mapped_column(Integer, server_default="200000")
+    tasks_completed: Mapped[int] = mapped_column(Integer, server_default="0")
+    tasks_failed: Mapped[int] = mapped_column(Integer, server_default="0")
+    created_at: Mapped[datetime] = _created()
+    last_active_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class Task(Base):
+    __tablename__ = "tasks"
+    id: Mapped[uuid.UUID] = _uuid_pk()
+    company_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("companies.id"))
+    cycle_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
+    parent_task_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
+    assigned_agent_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
+    created_by_agent_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
+    created_by_user_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
+    kind: Mapped[str] = mapped_column(String(60))
+    title: Mapped[str] = mapped_column(String(255))
+    objective: Mapped[str] = mapped_column(Text, server_default="")
+    acceptance_criteria: Mapped[list[str]] = mapped_column(JSONB, server_default="[]")
+    priority: Mapped[int] = mapped_column(Integer, server_default="50")
+    status: Mapped[str] = mapped_column(String(30), server_default="queued")
+    depth: Mapped[int] = mapped_column(Integer, server_default="0")
+    input: Mapped[dict[str, Any]] = mapped_column(JSONB, server_default="{}")
+    output: Mapped[dict[str, Any]] = mapped_column(JSONB, server_default="{}")
+    error: Mapped[str | None] = mapped_column(Text)
+    attempts: Mapped[int] = mapped_column(Integer, server_default="0")
+    max_attempts: Mapped[int] = mapped_column(Integer, server_default="3")
+    run_after: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    locked_by: Mapped[str | None] = mapped_column(String(100))
+    locked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    created_at: Mapped[datetime] = _created()
+
+
+class AgentMessage(Base):
+    __tablename__ = "agent_messages"
+    id: Mapped[uuid.UUID] = _uuid_pk()
+    company_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("companies.id"))
+    task_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
+    sender_agent_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
+    recipient_agent_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
+    message_type: Mapped[str] = mapped_column(String(40))
+    priority: Mapped[str] = mapped_column(String(20), server_default="normal")
+    payload: Mapped[dict[str, Any]] = mapped_column(JSONB, server_default="{}")
+    requires_response: Mapped[bool] = mapped_column(Boolean, server_default="false")
+    created_at: Mapped[datetime] = _created()
+
+
+class ResearchSource(Base):
+    __tablename__ = "research_sources"
+    id: Mapped[uuid.UUID] = _uuid_pk()
+    company_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("companies.id"))
+    task_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
+    provider: Mapped[str] = mapped_column(String(40))
+    query: Mapped[str] = mapped_column(Text)
+    url: Mapped[str] = mapped_column(Text)
+    title: Mapped[str] = mapped_column(Text)
+    snippet: Mapped[str] = mapped_column(Text, server_default="")
+    metrics: Mapped[dict[str, Any]] = mapped_column(JSONB, server_default="{}")
+    published_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    fetched_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class Opportunity(Base):
+    __tablename__ = "opportunities"
+    id: Mapped[uuid.UUID] = _uuid_pk()
+    company_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("companies.id"))
+    task_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
+    research_round: Mapped[int] = mapped_column(Integer, server_default="1")
+    title: Mapped[str] = mapped_column(String(255))
+    category: Mapped[str] = mapped_column(String(100), server_default="")
+    problem: Mapped[str] = mapped_column(Text, server_default="")
+    target_customer: Mapped[str] = mapped_column(Text, server_default="")
+    proposed_solution: Mapped[str] = mapped_column(Text, server_default="")
+    mvp_description: Mapped[str] = mapped_column(Text, server_default="")
+    mvp_feasible: Mapped[bool] = mapped_column(Boolean, server_default="false")
+    ratings: Mapped[dict[str, Any]] = mapped_column(JSONB, server_default="{}")
+    score: Mapped[Decimal] = mapped_column(Numeric(5, 2), server_default="0")
+    evidence: Mapped[list[dict[str, Any]]] = mapped_column(JSONB, server_default="[]")
+    verified_source_count: Mapped[int] = mapped_column(Integer, server_default="0")
+    distinct_providers: Mapped[int] = mapped_column(Integer, server_default="0")
+    critical_risks: Mapped[list[str]] = mapped_column(JSONB, server_default="[]")
+    assumptions: Mapped[list[str]] = mapped_column(JSONB, server_default="[]")
+    uncertainty: Mapped[str] = mapped_column(Text, server_default="")
+    qualifies: Mapped[bool] = mapped_column(Boolean, server_default="false")
+    disqualification_reasons: Mapped[list[str]] = mapped_column(JSONB, server_default="[]")
+    status: Mapped[str] = mapped_column(String(30), server_default="candidate")
+    created_at: Mapped[datetime] = _created()
+
+
+class Decision(Base):
+    __tablename__ = "decisions"
+    id: Mapped[uuid.UUID] = _uuid_pk()
+    company_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("companies.id"))
+    agent_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
+    task_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
+    decision_type: Mapped[str] = mapped_column(String(50))
+    title: Mapped[str] = mapped_column(String(255))
+    rationale: Mapped[str] = mapped_column(Text, server_default="")
+    decision: Mapped[dict[str, Any]] = mapped_column(JSONB, server_default="{}")
+    evidence: Mapped[list[Any]] = mapped_column(JSONB, server_default="[]")
+    risk_level: Mapped[str] = mapped_column(String(20), server_default="low")
+    created_at: Mapped[datetime] = _created()
+
+
+class Product(Base):
+    __tablename__ = "products"
+    id: Mapped[uuid.UUID] = _uuid_pk()
+    company_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("companies.id"))
+    opportunity_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
+    name: Mapped[str] = mapped_column(String(255))
+    tagline: Mapped[str] = mapped_column(Text, server_default="")
+    status: Mapped[str] = mapped_column(String(40), server_default="specification")
+    spec: Mapped[dict[str, Any]] = mapped_column(JSONB, server_default="{}")
+    architecture: Mapped[dict[str, Any]] = mapped_column(JSONB, server_default="{}")
+    created_at: Mapped[datetime] = _created()
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), onupdate=_utcnow
+    )
+
+
+class Approval(Base):
+    __tablename__ = "approvals"
+    id: Mapped[uuid.UUID] = _uuid_pk()
+    company_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("companies.id"))
+    requested_by_agent_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
+    task_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
+    action_type: Mapped[str] = mapped_column(String(60))
+    title: Mapped[str] = mapped_column(String(255))
+    description: Mapped[str] = mapped_column(Text, server_default="")
+    action_payload: Mapped[dict[str, Any]] = mapped_column(JSONB, server_default="{}")
+    status: Mapped[str] = mapped_column(String(20), server_default="pending")
+    resolved_by: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
+    resolution_note: Mapped[str | None] = mapped_column(Text)
+    created_at: Mapped[datetime] = _created()
+    resolved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class ModelUsage(Base):
+    __tablename__ = "model_usage"
+    id: Mapped[uuid.UUID] = _uuid_pk()
+    company_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("companies.id"))
+    agent_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
+    task_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
+    purpose: Mapped[str] = mapped_column(String(80), server_default="")
+    provider: Mapped[str] = mapped_column(String(50))
+    model: Mapped[str] = mapped_column(String(150))
+    input_tokens: Mapped[int] = mapped_column(BigInteger, server_default="0")
+    output_tokens: Mapped[int] = mapped_column(BigInteger, server_default="0")
+    cost: Mapped[Decimal] = mapped_column(Numeric(12, 6), server_default="0")
+    latency_ms: Mapped[int] = mapped_column(Integer, server_default="0")
+    success: Mapped[bool] = mapped_column(Boolean, server_default="true")
+    error: Mapped[str | None] = mapped_column(Text)
+    created_at: Mapped[datetime] = _created()
+
+
+class AuditLog(Base):
+    __tablename__ = "audit_logs"
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
+    company_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
+    actor_type: Mapped[str] = mapped_column(String(20))
+    actor_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
+    actor_name: Mapped[str] = mapped_column(String(120), server_default="")
+    action: Mapped[str] = mapped_column(String(120))
+    resource_type: Mapped[str | None] = mapped_column(String(60))
+    resource_id: Mapped[str | None] = mapped_column(String(60))
+    summary: Mapped[str] = mapped_column(Text, server_default="")
+    metadata_: Mapped[dict[str, Any]] = mapped_column("metadata", JSONB, server_default="{}")
+    created_at: Mapped[datetime] = _created()
+
+
+class WorkerHeartbeat(Base):
+    __tablename__ = "worker_heartbeats"
+    worker_id: Mapped[str] = mapped_column(String(100), primary_key=True)
+    last_seen: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    current_task_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
+    processed_count: Mapped[int] = mapped_column(Integer, server_default="0")
