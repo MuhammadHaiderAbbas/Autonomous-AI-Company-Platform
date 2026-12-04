@@ -1,0 +1,87 @@
+# ACOS on one small VPS (docs/VPS.md): the dashboard, the API and the agents in one container, behind Caddy, which
+# gets and renews the HTTPS certificate by itself. setup.sh installs this in /opt/acos with a .env next to it.
+#
+# The database is your Supabase project (DATABASE_URL in .env), or a PostgreSQL container on the VPS itself with
+# COMPOSE_PROFILES=localdb. Either way, the backup service keeps a nightly dump for 14 days in ./backups.
+
+name: acos
+
+x-logging: &logging
+  driver: json-file
+  options: { max-size: "10m", max-file: "3" }  # keep logs from filling a small disk
+
+services:
+  app:
+    image: ${ACOS_IMAGE:-ghcr.io/muhammadhaiderabbas/autonomous-ai-company-platform:latest}
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      PORT: "8000"
+      PUBLIC_URL: ${PUBLIC_URL:-https://${ACOS_DOMAIN:?set ACOS_DOMAIN in .env}}
+    expose: ["8000"]
+    depends_on:
+      db:
+        condition: service_healthy
+        required: false  # only with COMPOSE_PROFILES=localdb
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/v1/health')"]
+      interval: 30s
+      timeout: 5s
+      start_period: 60s
+      retries: 3
+    logging: *logging
+
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    environment:
+      ACOS_DOMAIN: ${ACOS_DOMAIN:?set ACOS_DOMAIN in .env}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on: [app]
+    logging: *logging
+
+  backup:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    env_file: .env
+    volumes:
+      - ./backup.sh:/backup.sh:ro
+      - ./restore.sh:/restore.sh:ro
+      - ./backups:/backups
+    entrypoint: ["sh", "/backup.sh"]
+    depends_on:
+      db:
+        condition: service_healthy
+        required: false
+    logging: *logging
+
+  db:
+    profiles: [localdb]
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-}
+      ACOS_DB_PASSWORD: ${ACOS_DB_PASSWORD:-}
+    command: ["postgres", "-c", "shared_buffers=64MB", "-c", "max_connections=40"]  # sized for a 1 GB server
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./postgres-init.sh:/docker-entrypoint-initdb.d/10-acos.sh:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U postgres -d acos"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    logging: *logging
+
+volumes:
+  caddy_data:
+  caddy_config:
+  pgdata:

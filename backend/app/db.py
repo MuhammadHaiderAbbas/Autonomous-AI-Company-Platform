@@ -74,7 +74,10 @@ def use_schema(engine: AsyncEngine, schema: str) -> None:
 def get_engine() -> AsyncEngine:
     global _engine, _sessionmaker
     if _engine is None:
-        _engine = create_engine_for(get_settings().async_database_url, pool_pre_ping=True)
+        settings = get_settings()
+        _engine = create_engine_for(settings.async_database_url, pool_pre_ping=True,
+                                    pool_size=settings.database_pool_size,
+                                    max_overflow=settings.database_max_overflow)
         _sessionmaker = async_sessionmaker(_engine, expire_on_commit=False)
     return _engine
 

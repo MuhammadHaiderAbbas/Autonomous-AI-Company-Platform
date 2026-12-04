@@ -20,6 +20,10 @@ class Settings(BaseSettings):
     # A dedicated schema for ACOS's tables (e.g. "acos" in a Supabase project shared with other apps). Empty: the
     # database role's default search path.
     database_schema: str = ""
+    # Connections the app keeps open, and how many more it may open in a burst. Lower them for a database with a
+    # small connection limit, such as Supabase's pooler on the free plan.
+    database_pool_size: int = 5
+    database_max_overflow: int = 10
     # Keep SQL parameters and task details out of logs (for runs whose logs are public, such as GitHub Actions in
     # a public repository).
     quiet_logs: bool = False

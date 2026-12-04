@@ -1,7 +1,9 @@
 # Single-service image: the dashboard, the API and an embedded worker in one container.
-# Used for free hosting (see docs/DEPLOY.md). docker-compose.yml runs them as separate services instead.
+# Used for free hosting (docs/DEPLOY.md) and VPS installs (docs/VPS.md, published to ghcr.io by
+# .github/workflows/image.yml). docker-compose.yml runs them as separate services instead.
 
-FROM node:22-alpine AS web
+# The dashboard is plain files, so build it on the build machine's own platform (fast) for every target platform.
+FROM --platform=$BUILDPLATFORM node:22-alpine AS web
 WORKDIR /web
 COPY frontend/package.json frontend/package-lock.json ./
 RUN npm ci

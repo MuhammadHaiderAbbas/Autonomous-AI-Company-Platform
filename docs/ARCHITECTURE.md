@@ -1,4 +1,4 @@
-# ACOS architecture (v0.5.0)
+# ACOS architecture (v0.6.0)
 
 ## Components
 
@@ -25,6 +25,24 @@
 In the single-service deployment (root `Dockerfile`) the API also serves the built dashboard (`STATIC_DIR`) and runs
 the worker in-process (`RUN_WORKER_IN_API=true`). [Serverless mode](#serverless-mode) runs the same code with no
 server at all.
+
+The [VPS install](VPS.md) runs that same image on one small server (`deploy/vps/compose.yml`):
+
+```
+ Internet ──► Caddy (:80 → :443, Let's Encrypt, HSTS) ──► app (the image: dashboard + API + worker, port 8000)
+                                                            │
+              backup (nightly CSV dump, 14 days) ──────────►├──► Supabase (acos schema, session pooler)
+                                                            └──► or db (PostgreSQL 17 on the server, localdb profile)
+
+ GitHub Actions: CI ──► Image workflow ──► ghcr.io/<owner>/<repository>:latest (amd64 + arm64)
+                                              ▲
+ systemd acos-update.timer (every 10 min) ────┘ pull, then restart on a new image
+```
+
+- **Caddy** terminates TLS and sets `X-Forwarded-For` from the connection, ignoring any value the client sent. Uvicorn
+  trusts that header, so the public endpoints' rate limits see the visitor's address.
+- **Backups** are taken in one session with the system scope on, because row-level security applies to ACOS's own
+  role. `restore.sh` loads the tables in foreign-key order inside one transaction, with an admin role.
 
 - **API** (`backend/app/api`): owner authentication, companies, the workspace (agents, tasks, research, decisions,
   products, approvals, audit), finance, and a server-sent-event stream of the audit log.
@@ -343,7 +361,7 @@ The API and the worker are unchanged; they run inside a short-lived process inst
 | Serverless: abuse of the wake-up to burn GitHub Actions time | Only linked owners and linking attempts wake the runner, at most once every three minutes; the dispatch token can only start workflows in this repository |
 | Serverless: secrets or data in public run logs | `QUIET_LOGS` hides SQL parameters and task details; secrets live in Actions secrets (masked) and Supabase Vault |
 
-## Known limitations in v0.5
+## Known limitations in v0.6
 
 - **Audit-log immutability depends on the table owner.** The app role owns the tables (it runs migrations), and a
   table owner can drop triggers. For stronger guarantees, run migrations as a separate owner role and give the app
@@ -366,6 +384,13 @@ The API and the worker are unchanged; they run inside a short-lived process inst
     acceptable use, and scheduled workflows pause after 60 days without repository activity.
   - The pooler connection, a real Actions run and the wake-up with a real token have to be confirmed on the owner's
     own project (see SERVERLESS.md); the database functions were checked on a live Supabase project.
+- **A VPS install is one server.**
+  - There is no failover.
+  - An update restarts ACOS, with a few seconds of downtime.
+  - With the local database, backups sit on the same disk until the owner copies them elsewhere.
+  - The stack, including HTTPS, registration, the agents, backup and restore, was tested in Docker. A first install on
+    a real cloud server (the firewall, a public certificate, and pulling the published image) has to be confirmed by
+    the owner.
 - **Launch posts are drafts.** ACOS never posts to social networks or sends email; the owner does, and marks each
   draft posted.
 - **Visit counts are a lower bound** (privacy opt-outs and blocked scripts are not counted) and are not deduplicated

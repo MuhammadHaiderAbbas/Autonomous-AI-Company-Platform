@@ -10,11 +10,12 @@ watch everything from one dashboard and step in only when they reach the limits 
 
 **Website:** <https://muhammadhaiderabbas.github.io/Autonomous-AI-Company-Platform/> (the dashboard is at
 [`/app/`](https://muhammadhaiderabbas.github.io/Autonomous-AI-Company-Platform/app/). It runs on Supabase and GitHub
-Actions with no server ([serverless mode](docs/SERVERLESS.md)), or connects to your own ACOS server).
+Actions with no server ([serverless mode](docs/SERVERLESS.md)), or connects to your own ACOS server
+([docs/VPS.md](docs/VPS.md))).
 
 ![Company overview](docs/screenshots/company.png)
 
-**Version 0.5.0** runs without a server:
+**Version 0.6.0** runs on a small server of your own, or with no server at all:
 
 - Owner login; multiple companies, each fully isolated from the others.
 - A gateway that works with several AI providers.
@@ -30,13 +31,16 @@ Actions with no server ([serverless mode](docs/SERVERLESS.md)), or connects to y
   landing page gets an "Open the app" button, app opens are counted, and an invitation to the waitlist is drafted for
   you to send. Later changes go through the same steps.
 - This repository's own website: a public ACOS homepage and the dashboard, on GitHub Pages.
-- **New: serverless mode.** Run everything on GitHub and Supabase for free, with nothing to host:
+- Serverless mode. Run everything on GitHub and Supabase for free, with nothing to host:
   - the dashboard on GitHub Pages signs in with Supabase Auth;
   - the data lives in its own schema in your Supabase database;
   - the agents run in a GitHub Actions workflow that starts on a schedule and when you use the dashboard;
   - landing pages and apps send signups straight to Supabase.
 
-  See [docs/SERVERLESS.md](docs/SERVERLESS.md). You can move to a server later and keep the same database.
+  See [docs/SERVERLESS.md](docs/SERVERLESS.md).
+- **New: a server of its own.** One command sets up ACOS on a small VPS (free on Oracle Cloud, or about €6 a month
+  on Hetzner), with HTTPS, nightly backups and automatic updates, and the agents running all the time. It keeps
+  using your Supabase database, so moving from serverless mode loses nothing. See [docs/VPS.md](docs/VPS.md).
 
 Payments are a later phase (see [Roadmap](#roadmap)).
 
@@ -385,12 +389,28 @@ free tiers: the service sleeps after about 15 minutes without traffic, which pau
 "Deploy from a branch", GitHub shows this README instead of the website. [docs/DEPLOY.md](docs/DEPLOY.md#7-the-acos-website-on-github-pages)
 has the details.
 
-### A small VPS (a few pounds a month)
+### A small VPS: free on Oracle, or about €6 a month
 
-For agents that never sleep, run `docker compose up` on a small VPS and put a TLS reverse proxy such as Caddy in front
-of port 8080. Coming from serverless mode, point it at the same Supabase database with `DATABASE_SCHEMA=acos`, and
-give your account a password with `python -m app.set_password <email>` (see
-[Moving to a server later](docs/SERVERLESS.md#moving-to-a-server-later)).
+For agents that run all the time, [docs/VPS.md](docs/VPS.md) sets up ACOS on one small server with one command:
+
+```bash
+curl -fsSLo setup.sh https://raw.githubusercontent.com/MuhammadHaiderAbbas/autonomous-ai-company-platform/main/deploy/vps/setup.sh
+```
+
+```bash
+sudo bash setup.sh
+```
+
+- **What runs:** the image from GitHub's container registry, behind Caddy, which gets the HTTPS certificate by itself.
+  A free `<ip>.sslip.io` address works without a domain.
+- **Database:** your free Supabase project, or PostgreSQL on the server.
+- **Upkeep:** nightly backups, automatic security updates, and new ACOS versions installed within 10 minutes of
+  passing CI. [`.github/workflows/image.yml`](.github/workflows/image.yml) builds them for x86 and ARM, so the server
+  never builds anything.
+- **Size:** a 1 GB server is enough (Oracle Cloud Always Free, or a Hetzner CX23 or CAX11).
+
+Coming from serverless mode, the data stays in Supabase and you set a password for your account; the guide covers
+the switch.
 
 ### Any other host
 
@@ -475,9 +495,11 @@ backend/              FastAPI API, worker, orchestration, AI gateway (Python, uv
 frontend/             React dashboard (Vite, TypeScript, Tailwind)
 site/                 the ACOS homepage, published with the dashboard by .github/workflows/pages.yml
 deploy/               database init script for Docker
-docs/                 architecture notes, deployment guides (DEPLOY.md, SERVERLESS.md) and screenshots
+  vps/                the VPS install: setup.sh, compose.yml, Caddyfile, backup, restore and update scripts
+docs/                 architecture notes, deployment guides (DEPLOY.md, SERVERLESS.md, VPS.md) and screenshots
 Dockerfile            single-service image (dashboard + API + worker) for free hosting
 render.yaml           Render blueprint
+.github/workflows/    CI, the image for VPS installs, Render deploys, the website, and the serverless Agents runner
 ```
 
 ## Roadmap
@@ -490,8 +512,8 @@ render.yaml           Render blueprint
    the waitlist.~~ Done in v0.4, as browser apps on GitHub Pages. Apps that need a server of their own are a later
    step.
 4. ~~**No server:** run on GitHub and Supabase alone.~~ Done in v0.5 ([serverless mode](docs/SERVERLESS.md)).
-5. **A server of its own:** a VPS deployment guide (Docker, Caddy, backups) for agents that run all the time, moving
-   from serverless mode without losing data.
+5. ~~**A server of its own:** a VPS deployment (Docker, Caddy, backups) for agents that run all the time, moving
+   from serverless mode without losing data.~~ Done in v0.6 ([docs/VPS.md](docs/VPS.md)).
 6. **Revenue:** payment integrations (e.g. Stripe), with revenue recorded only from verified payment events.
 7. **Memory and tools:** vector memory per company, more research sources, per-agent tool permissions.
 8. **Scale:** a separate migration-owner database role, shared rate limits across instances, and multiple workers

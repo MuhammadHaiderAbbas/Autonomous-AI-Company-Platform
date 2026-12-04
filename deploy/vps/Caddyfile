@@ -1,0 +1,13 @@
+# HTTPS for ACOS. Caddy gets a free Let's Encrypt certificate for ACOS_DOMAIN and renews it by itself.
+# (With ACOS_DOMAIN=localhost it uses its own local certificate instead, for testing.)
+
+{$ACOS_DOMAIN} {
+	encode zstd gzip
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		X-Content-Type-Options "nosniff"
+		Referrer-Policy "strict-origin-when-cross-origin"
+		-Server
+	}
+	reverse_proxy app:8000
+}

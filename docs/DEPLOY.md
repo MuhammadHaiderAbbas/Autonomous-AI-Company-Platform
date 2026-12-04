@@ -180,5 +180,5 @@ works as before.
 ## Other hosts
 
 The root `Dockerfile` is a standard container: it listens on `$PORT`, applies database migrations on start and serves
-everything from one process. It runs on any container host (Fly.io, Railway, Koyeb, a VPS with Docker) with the same
-environment variables. For a VPS, `docker compose up` (see the README) runs the database too.
+everything from one process. It runs on any container host (Fly.io, Railway, Koyeb) with the same environment variables.
+For a VPS, [VPS.md](VPS.md) installs it with one command, with HTTPS, backups and automatic updates.

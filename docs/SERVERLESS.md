@@ -199,19 +199,12 @@ Landing pages and apps published from now on send their signups and counts to Su
 
 ## Moving to a server later
 
-The database stays where it is.
+The database stays where it is. [VPS.md](VPS.md) sets up a server with one command and covers the switch:
 
-1. Run the Docker image (`docker compose` or the root `Dockerfile`) on the server with:
-   - the same `DATABASE_URL` (the direct or session-pooler connection, as `acos_app`);
-   - `DATABASE_SCHEMA=acos`;
-   - the same `SECRETS_KEY`;
-   - `PUBLIC_URL` and `CORS_ORIGINS` as in the [README](../README.md#any-other-host).
-2. Remove the `SUPABASE_URL` variable. This stops the Agents workflow and switches the dashboard back to server mode.
-3. Set `ACOS_URL` to the server's address, then re-run the Pages workflow.
-4. Sign in with ACOS's own login. Your dashboard account already has an ACOS user, but it has a random password, so
-   either:
-   - set `ALLOW_REGISTRATION=true` with a new `REGISTRATION_CODE` once and register a fresh owner; or
-   - ask for a password-reset command (not built yet; see the roadmap).
+- point the server at the same `DATABASE_URL`, with `DATABASE_SCHEMA=acos` and the same `SECRETS_KEY`;
+- give your account a password with `python -m app.set_password <email>`;
+- remove the `SUPABASE_URL` variable, which stops the Agents workflow and switches the dashboard back to server mode;
+- set `ACOS_URL` and re-run the Pages workflow.
 
 Landing pages already published keep sending signups to Supabase, which is the same database, so nothing is lost.
 
