@@ -183,6 +183,8 @@ Each company's budget still caps what the agents can spend ([README](../README.m
   `ghcr.io/<owner>/<repository>:latest` and as `:<commit>`.
 - On the server, the `acos-update` timer checks every 10 minutes. When there is a new image, it restarts ACOS on it;
   database migrations run as it starts. Expect a few seconds of downtime.
+- Caddy and PostgreSQL come from Docker Hub, which allows few anonymous downloads per address. They are checked once a
+  day, and if Docker Hub refuses, the copies already on the server keep running.
 
 Useful commands:
 
@@ -262,6 +264,7 @@ a revision on its Launch tab and it is republished.
 | Problem | What to do |
 | --- | --- |
 | Setup says it could not download the ACOS image | The **Image** workflow has not run yet (check the Actions tab), or the package is private (see the end of step 3). |
+| Docker Hub answers *429 Too Many Requests* | It limits anonymous downloads per address, and some providers share addresses. Setup carries on with any copies already on the server. On a new server, wait an hour and run setup again. |
 | `https://<address>` does not answer | Ports 80 and 443 must be open in your cloud's firewall (on Oracle, the security list). Let's Encrypt checks port 80. See `sudo docker compose logs caddy`. |
 | The certificate is not issued | The address must resolve to this server: `getent hosts <address>`. If Let's Encrypt is rate limiting, Caddy retries by itself; your own domain avoids sharing limits with other sslip.io users. |
 | The app keeps restarting | Run `sudo docker compose logs --tail 50 app`. A refusal to start as a superuser or `BYPASSRLS` role means `DATABASE_URL` must use `acos_app`, not `postgres`. |

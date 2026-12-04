@@ -207,10 +207,25 @@ fi
 # --- Start ----------------------------------------------------------------------------------------------------------
 say "Starting ACOS"
 cd "$DIR"
-if ! docker compose pull --quiet; then
+if ! docker compose pull --quiet app; then
 	die "could not download the ACOS image. If the package on GitHub is private, make it public (GitHub → your profile → Packages → autonomous-ai-company-platform → Package settings → Change visibility), or run: docker login ghcr.io"
 fi
-docker compose up -d --remove-orphans
+# Caddy and PostgreSQL come from Docker Hub, which allows few anonymous downloads per address: try a few times.
+pulled=false
+for wait in 0 20 60; do
+	sleep "$wait"
+	if docker compose pull --quiet; then
+		pulled=true
+		break
+	fi
+done
+if $pulled; then
+	touch .last-full-pull  # update.sh checks Docker Hub again in a day
+else
+	note "Docker Hub refused some downloads (it limits them per address); using any copies already here."
+fi
+docker compose up -d --remove-orphans ||
+	die "ACOS did not start. If Docker Hub refused a download (429 Too Many Requests), wait an hour and run setup again."
 
 # --- Updates --------------------------------------------------------------------------------------------------------
 cat >/etc/systemd/system/acos-update.service <<EOF
