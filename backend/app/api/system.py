@@ -13,6 +13,7 @@ from app.db import Scope, new_session
 from app.deps import user_session
 from app.models import Agent, Approval, Company, Decision, ModelUsage, Task, WorkerHeartbeat
 from app.research.sources import ResearchClient
+from app.revenue.ledger import ledger, to_major
 from app.schemas import DecisionOut
 
 router = APIRouter(tags=["system"])
@@ -60,13 +61,17 @@ async def overview(session: AsyncSession = Depends(user_session)) -> dict:
     spend = (await session.execute(select(func.coalesce(func.sum(ModelUsage.cost), 0)))).scalar_one()
     pending = (await session.execute(select(func.count()).where(Approval.status == "pending"))).scalar_one()
     decisions = (await session.execute(select(Decision).order_by(Decision.created_at.desc()).limit(8))).scalars().all()
+    books = await ledger(session, recent=0)  # row-level security: only this owner's companies
     return {
         "companies": dict(companies),
         "agents": {"total": agents, "working": working},
         "tasks": tasks,
         "ai_spend": str(spend),
         "pending_approvals": pending,
-        "revenue": "0",
-        "revenue_note": "No payment integrations yet; revenue is only recorded from verified sources.",
+        "revenue": str(to_major(books.net("gbp", livemode=True), "gbp")),
+        "revenue_currency": "GBP",
+        "revenue_test": str(to_major(books.net("gbp", livemode=False), "gbp")),
+        "revenue_note": "Net revenue read from Stripe (refunds and disputes deducted, Stripe fees not). Test-mode "
+                        "payments are not counted.",
         "recent_decisions": [DecisionOut.model_validate(d).model_dump(mode="json") for d in decisions],
     }

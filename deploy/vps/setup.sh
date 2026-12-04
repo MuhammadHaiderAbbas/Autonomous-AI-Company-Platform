@@ -168,7 +168,7 @@ SUPABASE_URL='${SUPABASE_URL:-}'
 SUPABASE_PUBLISHABLE_KEY='${SUPABASE_PUBLISHABLE_KEY:-}'"
 	fi
 
-	note "SECRETS_KEY encrypts the GitHub token you give the agents. If you used serverless mode, paste the same"
+	note "SECRETS_KEY encrypts the GitHub token and Stripe key you connect. If you used serverless mode, paste the same"
 	note "value as the SECRETS_KEY secret on GitHub; otherwise press Enter for a new one."
 	ask SECRETS_KEY "SECRETS_KEY" "$(secret 32)"
 	if [ -z "${REGISTRATION_CODE:-}" ]; then

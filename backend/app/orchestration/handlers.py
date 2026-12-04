@@ -39,9 +39,11 @@ from app.orchestration.engine import (
     send_message,
 )
 from app.orchestration.launch import launch_kinds as _launch_kinds
+from app.orchestration.revenue import revenue_kinds as _revenue_kinds
 from app.orchestration.scoring import qualify, weighted_score
 from app.orchestration.ship import ship_kinds as _ship_kinds
 from app.research.sources import ResearchError
+from app.revenue.ledger import ledger
 
 MAX_QUERIES = 8
 MAX_SOURCES_IN_PROMPT = 30
@@ -505,6 +507,8 @@ async def finance_review(ctx: TaskContext) -> Finalizer:
             select(func.count()).where(ModelUsage.company_id == ctx.company.id, ModelUsage.success.is_(False))
         )).scalar_one()
         company = await session.get(Company, ctx.company.id)
+        books = await ledger(session, [ctx.company.id], recent=0)
+    revenue = [t.as_dict() for t in books.totals]
     actual = [{"agent": a, "provider": p, "model": m, "calls": c, "input_tokens": int(i or 0),
                "output_tokens": int(t or 0), "cost": str(cost or 0)} for a, p, m, c, i, t, cost in by_agent]
     review = await ctx.ask(
@@ -512,6 +516,8 @@ async def finance_review(ctx: TaskContext) -> Finalizer:
         _company_brief(company)
         + f"\nACTUAL recorded AI usage (from the platform's ledger):\n{_json(actual)}\n"
         f"Failed model calls: {failed_calls}\n"
+        f"RECORDED revenue (read from Stripe; net = gross - refunds - disputes, before Stripe fees; test-mode "
+        f"payments are not real money): {_json(revenue) if revenue else 'none recorded'}\n"
         "\nTask: review spending against the budget. Report actual figures exactly as recorded. Any forecast "
         "must be an estimate for the next cycle with its basis stated.",
         o.FinanceReview, effort="low", max_tokens=4000,
@@ -601,5 +607,6 @@ TASK_KINDS: dict[str, TaskKind] = {
         *_build_kinds(TaskKind),
         *_launch_kinds(TaskKind),
         *_ship_kinds(TaskKind),
+        *_revenue_kinds(TaskKind),
     ]
 }

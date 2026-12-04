@@ -238,6 +238,7 @@ export interface FinanceReport {
   actual_spend: string;
   remaining: string;
   note: string;
+  revenue: { live: RevenueTotals; test: RevenueTotals };
   by_agent_model: {
     agent: string | null;
     provider: string;
@@ -270,6 +271,8 @@ export interface GlobalOverview {
   ai_spend: string;
   pending_approvals: number;
   revenue: string;
+  revenue_currency: string;
+  revenue_test: string;
   revenue_note: string;
   recent_decisions: Decision[];
 }
@@ -484,4 +487,86 @@ export interface ContentDraft {
   approved_at: string | null;
   posted_at: string | null;
   recipient: string | null;
+}
+
+export interface StripeIntegration {
+  provider: "stripe";
+  connected: boolean;
+  account_name: string | null;
+  mode: "test" | "live" | null;
+  token_hint: string | null;
+  updated_at: string | null;
+  warnings: string[];
+}
+
+export interface RevenueTotals {
+  currency: string;
+  livemode: boolean;
+  payments: number;
+  gross: string;
+  refunded: string;
+  disputed: string;
+  net: string;
+}
+
+export type OfferStatus = "awaiting_approval" | "rejected" | "creating" | "live" | "stopped" | "replaced";
+
+export interface Offer {
+  id: string;
+  launch_id: string;
+  product_id: string;
+  status: OfferStatus;
+  name: string;
+  description: string;
+  button_label: string;
+  price: string;
+  currency: string;
+  simulated: boolean;
+  livemode: boolean | null;
+  payment_link_url: string | null;
+  proposal: {
+    rationale?: string;
+    evidence?: string[];
+    risks?: string[];
+    proposed_price?: string;
+    capped?: boolean;
+    maximum?: string;
+    feedback?: string;
+    proposed_by?: string;
+  };
+  approval_id: string | null;
+  payments: number;
+  gross: string;
+  synced_at: string | null;
+  sync_error: string | null;
+  created_at: string;
+  live_at: string | null;
+  stopped_at: string | null;
+}
+
+export interface RecordedPayment {
+  id: string;
+  offer_id: string;
+  paid_at: string;
+  amount: string;
+  currency: string;
+  refunded: string;
+  disputed: string;
+  livemode: boolean;
+  status: string;
+}
+
+export interface RevenueReport {
+  currency: string;
+  stripe: { connected: boolean; mode: "test" | "live" | null; account_name: string | null };
+  max_offer_price: number;
+  live: RevenueTotals;
+  test: RevenueTotals;
+  other: RevenueTotals[];
+  recent_payments: RecordedPayment[];
+  offers: Offer[];
+  launches: { id: string; status: string; live: boolean; site_url: string | null }[];
+  last_synced_at: string | null;
+  sync_errors: string[];
+  note: string;
 }

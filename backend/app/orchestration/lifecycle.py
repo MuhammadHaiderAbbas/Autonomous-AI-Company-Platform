@@ -196,6 +196,11 @@ async def resolve_approval(
 
         await resolve_ship(session, approval, company, user_id, approve, note)
         _resume(company)
+    elif approval.action_type == "start_selling":
+        from app.orchestration.revenue import resolve_offer
+
+        if await resolve_offer(session, approval, company, user_id, approve, note, amount):
+            _resume(company)
     elif approval.action_type == "merge_pull_request":
         pr = await _build_pr(session, payload)
         if approve:

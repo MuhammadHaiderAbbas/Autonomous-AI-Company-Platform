@@ -13,6 +13,7 @@ const LIMITS = [
   ["min_opportunity_score", "Minimum opportunity score", 0, 100, 70],
   ["min_evidence_sources", "Minimum verified sources", 1, 10, 2],
   ["min_evidence_providers", "Minimum independent providers", 1, 3, 2],
+  ["max_offer_price", "Highest price agents may propose (GBP)", 1, 10000, 100],
 ] as const;
 
 const BUILD_LIMITS = [

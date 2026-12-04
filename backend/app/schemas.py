@@ -59,6 +59,8 @@ class CompanySettingsIn(BaseModel):
     auto_merge: bool | None = None
     auto_publish_site: bool | None = None
     auto_publish_app: bool | None = None
+    # The highest one-time price (in the company's currency) the Finance Director may propose.
+    max_offer_price: int | None = Field(default=None, ge=1, le=10000)
 
     def as_dict(self) -> dict[str, Any]:
         return self.model_dump(exclude_none=True)
@@ -494,3 +496,49 @@ class PublicSignup(BaseModel):
 class PublicVisit(BaseModel):
     source: str = Field(default="", max_length=200)
     path: str = Field(default="", max_length=300)
+
+
+# ------------------------------------------------------------------------------------------------- revenue
+
+
+class StripeConnect(BaseModel):
+    key: str = Field(min_length=20, max_length=300)
+
+
+class StripeOut(BaseModel):
+    provider: str = "stripe"
+    connected: bool
+    account_name: str | None = None
+    mode: Literal["test", "live"] | None = None
+    token_hint: str | None = None
+    updated_at: datetime | None = None
+    warnings: list[str] = []
+
+
+class OfferCreate(BaseModel):
+    launch_id: uuid.UUID
+    instructions: str = Field(default="", max_length=2000)
+
+
+class OfferOut(BaseModel):
+    id: uuid.UUID
+    launch_id: uuid.UUID
+    product_id: uuid.UUID
+    status: str
+    name: str
+    description: str
+    button_label: str
+    price: str
+    currency: str
+    simulated: bool
+    livemode: bool | None
+    payment_link_url: str | None
+    proposal: dict[str, Any]
+    approval_id: uuid.UUID | None = None
+    payments: int = 0
+    gross: str = "0"
+    synced_at: datetime | None
+    sync_error: str | None
+    created_at: datetime
+    live_at: datetime | None
+    stopped_at: datetime | None

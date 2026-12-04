@@ -48,6 +48,7 @@ from app.orchestration.engine import (
     send_message,
 )
 from app.orchestration.launch import GROWTH, _finish, _guard_idle, _product_brief, tracked_link
+from app.revenue.offers import live_site_offer
 
 MAX_SOURCE_FILE_BYTES = 1_000_000
 APP_WORK = ("building", "awaiting_approval", "publishing")
@@ -238,6 +239,7 @@ async def app_publish(ctx: TaskContext) -> Finalizer:
         launch, build = await _load(session, ctx)
         product = await session.get(Product, launch.product_id)
         token = await github_token(session, ctx.company)
+        offer = await live_site_offer(session, launch.id)
     async with GitHub(token) as gh:
         source_sha = await gh.branch_sha(build.repo_full_name, build.default_branch)
         if source_sha is None:
@@ -260,7 +262,7 @@ async def app_publish(ctx: TaskContext) -> Finalizer:
         site_files = render_site(launch.landing_copy, product_name=product.name, company_name=ctx.company.name,
                                  contact_email=launch.contact_email, api_base=launch.api_base,
                                  site_key=launch.site_key, site_url=launch.site_url, app_live=True,
-                                 api_key=launch.api_key)
+                                 api_key=launch.api_key, offer=offer)
         site_repo = launch.repo_full_name
         branch = (await gh.get_repo(site_repo)).get("default_branch") or "main"
         head = await gh.branch_sha(site_repo, branch)

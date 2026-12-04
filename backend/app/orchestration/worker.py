@@ -8,6 +8,7 @@ import logging
 import os
 import signal
 import socket
+import time
 import uuid
 from datetime import UTC, datetime
 
@@ -20,6 +21,7 @@ from app.db import Scope, dispose_engine, new_session
 from app.models import Company, Task, WorkerHeartbeat
 from app.orchestration.engine import Engine
 from app.research.sources import ResearchClient
+from app.revenue.sync import sync_due
 
 log = logging.getLogger("acos.worker")
 
@@ -41,6 +43,7 @@ class Worker:
         self.poll_seconds = settings.worker_poll_seconds
         self.idle_poll_seconds = max(settings.worker_idle_poll_seconds, self.poll_seconds)
         self.processed = 0
+        self._next_revenue_check = 0.0
 
     async def heartbeat(self, task_id: uuid.UUID | None = None) -> None:
         async with new_session(Scope(system=True)) as session:
@@ -64,6 +67,19 @@ class Worker:
         log.info("task %s finished: %s", task_id, outcome)
         await self.heartbeat(None)
         return True
+
+    async def sync_revenue(self) -> None:
+        """Read new payments, refunds and disputes from Stripe for the companies that sell something. Each company
+        is read at most every REVENUE_SYNC_SECONDS (``app/revenue/sync.py``); this only checks who is due."""
+        if time.monotonic() < self._next_revenue_check:
+            return
+        self._next_revenue_check = time.monotonic() + max(30.0, min(300.0, get_settings().revenue_sync_seconds / 2))
+        try:
+            synced = await sync_due()
+            if synced:
+                log.info("read revenue from Stripe for %d compan%s", synced, "y" if synced == 1 else "ies")
+        except Exception:  # Stripe or the database being unavailable must not stop the worker
+            log.exception("revenue sync failed")
 
     async def drain(self, max_tasks: int = 200) -> int:
         """Run tasks until none are runnable right now (used by tests and scripts)."""
@@ -95,6 +111,7 @@ class Worker:
                         empty = 0
                         continue
                     empty += 1
+                    await self.sync_revenue()
                     delay = self.poll_seconds
                     idle = empty >= IDLE_AFTER_EMPTY_POLLS and self.idle_poll_seconds > self.poll_seconds
                     if idle or empty % 15 == 0:

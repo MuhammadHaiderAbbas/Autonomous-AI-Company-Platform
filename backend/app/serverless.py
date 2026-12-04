@@ -41,9 +41,10 @@ log = logging.getLogger("acos.serverless")
 
 API_PREFIX = "/api/v1"
 # Paths the dashboard reads on most screens, fetched ahead of time so the first look is instant.
-USER_PATHS = ("/auth/me", "/companies", "/approvals", "/system/overview", "/system/status", "/integrations/github")
+USER_PATHS = ("/auth/me", "/companies", "/approvals", "/system/overview", "/system/status", "/integrations/github",
+              "/integrations/stripe")
 COMPANY_PATHS = ("", "/overview", "/agents", "/approvals", "/audit", "/builds", "/decisions", "/departments",
-                 "/finance", "/launches", "/messages", "/opportunities", "/products", "/sources", "/tasks")
+                 "/finance", "/launches", "/messages", "/opportunities", "/products", "/revenue", "/sources", "/tasks")
 LAUNCH_PATHS = ("/metrics?days=30", "/signups", "/drafts", "/preview")
 # The same rule as acos_dashboard_path_ok() in migration 0005, checked again here.
 PATH_RE = re.compile(r"^/[A-Za-z0-9/_.,=&%?:~-]*$")
@@ -94,6 +95,7 @@ class Runner:
             await self.worker.engine.recover_stale()
         except Exception:
             log.exception("could not recover stale tasks")
+        await self.worker.sync_revenue()  # each run reads new payments from Stripe (there is no webhook)
         try:
             while True:
                 await self._heartbeat()

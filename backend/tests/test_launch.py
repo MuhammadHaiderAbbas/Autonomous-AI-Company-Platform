@@ -247,7 +247,8 @@ async def test_launch_publishes_after_owner_approval_and_collects_a_waitlist(cli
     ada = next(s for s in signups if s["email"] == "ada@example.com")
     assert ada["source"] == "hn" and ada["message"] == "Our cron jobs fail silently"
     async with new_session(Scope(system=True)) as s:
-        row = (await s.execute(select(WaitlistSignup).where(WaitlistSignup.email == "ada@example.com"))).scalar_one()
+        row = (await s.execute(select(WaitlistSignup).where(WaitlistSignup.email == "ada@example.com",
+                                                            WaitlistSignup.id == uuid.UUID(ada["id"])))).scalar_one()
         assert "agree" in row.consent_text and row.consented_at is not None
 
     m = await _get(client, owner, f"/companies/{cid}/launches/{launch['id']}/metrics")
@@ -456,4 +457,5 @@ async def test_every_company_table_forces_row_level_security():
         ))).all()
     unprotected = {r.relname for r in rows if not (r.relrowsecurity and r.relforcerowsecurity)}
     assert unprotected == {"users", "worker_heartbeats", "alembic_version", "runner_state", "rate_limits"}
-    assert {"launches", "waitlist_signups", "page_views", "content_drafts", "app_opens"} <= {r.relname for r in rows}
+    assert {"launches", "waitlist_signups", "page_views", "content_drafts", "app_opens", "offers", "payments",
+            "payment_adjustments"} <= {r.relname for r in rows}

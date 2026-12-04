@@ -1,3 +1,4 @@
+import { Link } from "react-router";
 import { useFinance } from "../../lib/queries";
 import { ago, compact, money } from "../../lib/format";
 import { Badge, Card, ErrorNote, Meter, Spinner, Stat } from "../../components/ui";
@@ -16,7 +17,9 @@ export default function Finance() {
         <Stat label="Actual spend" value={money(f.actual_spend)} hint="Recorded per model call" />
         <Stat label="Remaining" value={money(f.remaining)} tone={Number(f.remaining) <= 0 ? "bad" : "good"}
           hint={Number(f.remaining) <= 0 ? "Exhausted" : "Available"} />
-        <Stat label="Revenue" value={money(0)} hint="No payment integrations" />
+        <Stat label="Revenue" value={money(f.revenue.live.net, f.currency)}
+          hint={<Link to={`/companies/${id}/revenue`} className="underline">{Number(f.revenue.test.payments) > 0
+            ? `${money(f.revenue.test.net, f.currency)} in test mode, not counted` : "Read from Stripe"}</Link>} />
       </div>
       <div><Meter value={Number(f.actual_spend)} max={Number(f.budget)} /></div>
       <p className="text-sm text-slate-400">{f.note}</p>

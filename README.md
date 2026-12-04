@@ -5,8 +5,9 @@ They research IT markets from live sources, pick the best-evidenced opportunity,
 and architecture, and then **build it**: coding agents write the product in its own GitHub repository, one tested pull
 request at a time. Then a growth team **launches it**: a landing page with a waitlist on GitHub Pages, launch posts and
 replies drafted for you to send, and real visit and signup numbers. Once the waitlist proves demand, the engineers
-**ship it**: the product becomes a browser app published next to its landing page, and the waitlist is invited. You
-watch everything from one dashboard and step in only when they reach the limits you set.
+**ship it**: the product becomes a browser app published next to its landing page, and the waitlist is invited. With
+your approval, the finance team **sells it** through your own Stripe account, and revenue is only what Stripe
+reports. You watch everything from one dashboard and step in only when they reach the limits you set.
 
 **Website:** <https://muhammadhaiderabbas.github.io/Autonomous-AI-Company-Platform/> (the dashboard is at
 [`/app/`](https://muhammadhaiderabbas.github.io/Autonomous-AI-Company-Platform/app/). It runs on Supabase and GitHub
@@ -15,7 +16,7 @@ Actions with no server ([serverless mode](docs/SERVERLESS.md)), or connects to y
 
 ![Company overview](docs/screenshots/company.png)
 
-**Version 0.6.0** runs on a small server of your own, or with no server at all:
+**Version 0.7.0** runs on a small server of your own, or with no server at all:
 
 - Owner login; multiple companies, each fully isolated from the others.
 - A gateway that works with several AI providers.
@@ -38,11 +39,13 @@ Actions with no server ([serverless mode](docs/SERVERLESS.md)), or connects to y
   - landing pages and apps send signups straight to Supabase.
 
   See [docs/SERVERLESS.md](docs/SERVERLESS.md).
-- **New: a server of its own.** One command sets up ACOS on a small VPS (free on Oracle Cloud, or about €6 a month
-  on Hetzner), with HTTPS, nightly backups and automatic updates, and the agents running all the time. It keeps
-  using your Supabase database, so moving from serverless mode loses nothing. See [docs/VPS.md](docs/VPS.md).
-
-Payments are a later phase (see [Roadmap](#roadmap)).
+- A server of its own. One command sets up ACOS on a small VPS (free on Oracle Cloud, or about €6 a month on
+  Hetzner), with HTTPS, nightly backups and automatic updates, and the agents running all the time. It keeps using
+  your Supabase database, so moving from serverless mode loses nothing. See [docs/VPS.md](docs/VPS.md).
+- **New: selling with Stripe.** Connect your own Stripe account with a restricted key. The Finance Director proposes
+  a one-time offer within the maximum price you set, and you approve it (and can change the price). ACOS then creates
+  a Stripe Payment Link and adds a Buy button to the landing page. Revenue is read back from Stripe: paid checkouts
+  minus refunds and disputes, with test-mode payments kept apart. See [docs/REVENUE.md](docs/REVENUE.md).
 
 ## What it does
 
@@ -134,6 +137,27 @@ data there, so there is no server to host or pay for.
 
 ![Research and evidence](docs/screenshots/research.png)
 
+### Selling
+
+Once a landing page is live, the company can sell through **your own Stripe account**
+([docs/REVENUE.md](docs/REVENUE.md)):
+
+1. **You** connect Stripe under **Integrations** with a restricted key, and ask for an offer on the company's
+   **Revenue** page.
+2. **Ledger (Finance Director)** proposes one offer: what the buyer gets and a one-time price, using the visits and
+   signups ACOS counted. The platform caps the price at the maximum you set in Settings.
+3. **You** approve it, at that price or one you type in. Nothing is sold before that, and you can send it back with a
+   note.
+4. The platform creates the product, price and **Payment Link** in Stripe and republishes the landing page with a
+   **Buy** section. Buyers pay on Stripe's checkout page and come back to a thanks page.
+5. ACOS **reads the payments back** from Stripe every few minutes (or when you press **Read now**): paid checkouts
+   minus refunds and disputes. Test-mode payments are shown apart and never counted.
+6. **Stop selling** switches the Payment Link off and removes the Buy section.
+
+![The Revenue page with an offer on sale (test mode)](docs/screenshots/revenue.png)
+
+![The Buy section on a landing page (test mode)](docs/screenshots/buy.png)
+
 ### Autonomy within limits
 
 Agents act on their own inside limits you control per company:
@@ -159,13 +183,16 @@ When a limit is reached, the company **pauses and asks you** through an approval
 | GitHub Pages fails to publish | The launch pauses | Publishing is retried |
 | You start the app build before the waitlist reaches its goal | You are asked to confirm, and the decision is recorded | The app is built |
 | The app (or a change to it) passed CI and review | It waits for you (unless automatic shipping is on) | It is published; reject with a note to have it changed, or without one to keep it unpublished |
+| An offer is ready to sell | It always waits for you; the price is capped at your maximum | The Stripe Payment Link is created (at the price you approve) and the landing page gets a Buy button; reject with a note for a new proposal |
 
 Agents never see or set their own budget, and the platform enforces the limits itself, not the agents' prompts.
 
 ### Honest numbers
 
 - **AI spend** is recorded per call from real token usage.
-- **Revenue** is always £0: there are no payment integrations yet, and the platform never invents figures.
+- **Revenue** is read from Stripe by ACOS itself: completed, paid checkouts of the company's Payment Links, minus
+  refunds and disputes. Agents cannot record a payment, test-mode payments are shown apart and never counted, and
+  Stripe's fees are not deducted. Without Stripe, revenue is £0; the platform never invents figures.
 - **Visits and signups** are counted by ACOS itself from the landing page, never reported by an agent. Visits are a
   lower bound: they are not counted for browsers that send Do Not Track or Global Privacy Control. Landing pages are
   told never to invent testimonials, user counts or logos.
@@ -309,7 +336,7 @@ API docs are at <http://localhost:8000/api/docs>.
 
 The backend tests need a PostgreSQL role like the one above. They create and drop the `acos_test` database
 themselves, and use a fake research network, an in-memory fake GitHub (which really runs the generated repositories'
-tests as its CI) and the simulation provider, so they spend nothing.
+tests as its CI), an in-memory fake Stripe and the simulation provider, so they spend nothing.
 
 To try the build phase locally without a GitHub account, start the fake GitHub (inside `backend`):
 
@@ -321,6 +348,14 @@ Then start the API and the worker with `GITHUB_API_URL=http://127.0.0.1:8765` se
 token starting with `ghp_test` under **Integrations**. The fake also stands in for GitHub Pages: published landing
 pages are served at `http://127.0.0.1:8765/pages-site/<owner>/<repo>/` (and shipped apps under `app/` there), and
 their forms and counters post to your local API, so you can try a whole launch and ship offline.
+
+To try selling, also start the fake Stripe (inside `backend`) and set `STRIPE_API_URL=http://127.0.0.1:8766` for the
+API and the worker. Any well-formed key works, such as `rk_test_` followed by twenty letters and digits, and its
+checkout page has a **Pay** button (see [docs/REVENUE.md](docs/REVENUE.md#trying-it-locally-without-a-stripe-account)):
+
+```bash
+uv run python -m tests.fake_stripe --port 8766
+```
 
 ```bash
 cd backend
@@ -467,6 +502,13 @@ the switch.
   approval, and every page carries a platform-written Content-Security-Policy before any of the app's markup: no
   scripts or files from other servers, no inline scripts, and no network requests except an anonymous open count.
   What people type into an app stays in their browser.
+- **Payments stay in Stripe.**
+  - Your Stripe key is stored encrypted like the GitHub token, never returned by the API and never given to agents. A
+    restricted key with six permissions is enough ([docs/REVENUE.md](docs/REVENUE.md#1-create-a-restricted-key)).
+  - Nothing is sold without your approval, and the platform caps the proposed price.
+  - Buyers pay on Stripe's checkout page. The Buy button is a plain link, so landing pages still load no outside
+    scripts. ACOS stores only amounts, dates and Stripe IDs; buyers' details stay in Stripe.
+  - Revenue is only what ACOS reads from Stripe with your key. There is no webhook endpoint to forge.
 - Passwords are hashed with Argon2; sessions use signed JWTs.
 - **Serverless mode exposes nine database functions and nothing else.**
   - The tables sit in a schema that Supabase's API does not serve. They are owned by a plain role, not a superuser
@@ -487,16 +529,18 @@ backend/              FastAPI API, worker, orchestration, AI gateway (Python, uv
   app/build/          GitHub client, repository scaffold and CI templates (web.py for apps), change validation
   app/launch/         landing-page template, published-app security (app_site.py), public endpoint guards, metrics
   app/research/       live research sources
+  app/revenue/        Stripe client, offers, the sync that reads payments back, and the ledger
   app/serverless.py   the agents' runner for serverless mode (GitHub Actions + Supabase)
   app/set_password.py set an owner's password from the command line
   migrations/         Alembic migrations (schema, RLS policies, audit triggers)
-  tests/              isolation, lifecycle, build, launch, ship, serverless, gateway and provider tests;
-                      fake_github.py and fake_supabase.py
+  tests/              isolation, lifecycle, build, launch, ship, serverless, revenue, gateway and provider
+                      tests; fake_github.py, fake_supabase.py and fake_stripe.py
 frontend/             React dashboard (Vite, TypeScript, Tailwind)
 site/                 the ACOS homepage, published with the dashboard by .github/workflows/pages.yml
 deploy/               database init script for Docker
   vps/                the VPS install: setup.sh, compose.yml, Caddyfile, backup, restore and update scripts
-docs/                 architecture notes, deployment guides (DEPLOY.md, SERVERLESS.md, VPS.md) and screenshots
+docs/                 architecture notes, deployment guides (DEPLOY.md, SERVERLESS.md, VPS.md), selling with
+                      Stripe (REVENUE.md) and screenshots
 Dockerfile            single-service image (dashboard + API + worker) for free hosting
 render.yaml           Render blueprint
 .github/workflows/    CI, the image for VPS installs, Render deploys, the website, and the serverless Agents runner
@@ -514,7 +558,9 @@ render.yaml           Render blueprint
 4. ~~**No server:** run on GitHub and Supabase alone.~~ Done in v0.5 ([serverless mode](docs/SERVERLESS.md)).
 5. ~~**A server of its own:** a VPS deployment (Docker, Caddy, backups) for agents that run all the time, moving
    from serverless mode without losing data.~~ Done in v0.6 ([docs/VPS.md](docs/VPS.md)).
-6. **Revenue:** payment integrations (e.g. Stripe), with revenue recorded only from verified payment events.
+6. ~~**Revenue:** payment integrations (e.g. Stripe), with revenue recorded only from verified payment events.~~
+   Done in v0.7 ([selling with Stripe](docs/REVENUE.md)): one-time offers through Payment Links, with revenue read
+   back from Stripe. Subscriptions and delivering what was bought are later steps.
 7. **Memory and tools:** vector memory per company, more research sources, per-agent tool permissions.
 8. **Scale:** a separate migration-owner database role, shared rate limits across instances, and multiple workers
    per company.

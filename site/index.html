@@ -4,10 +4,10 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>ACOS · AI agents that research, build, launch and ship software</title>
-  <meta name="description" content="ACOS is an open-source platform where teams of AI agents run software companies: market research, a product built through tested pull requests, a landing page with a waitlist, and a shipped web app. You approve the decisions that matter.">
+  <meta name="description" content="ACOS is an open-source platform where teams of AI agents run software companies: market research, a product built through tested pull requests, a landing page with a waitlist, a shipped web app and sales through your own Stripe account. You approve the decisions that matter.">
   <meta name="color-scheme" content="light dark">
   <meta property="og:title" content="ACOS: Autonomous Company Operating System">
-  <meta property="og:description" content="AI agents research a market, build the product, launch it and ship it. You set the limits and approve the decisions.">
+  <meta property="og:description" content="AI agents research a market, build the product, launch it, ship it and sell it. You set the limits and approve the decisions.">
   <meta property="og:image" content="screenshots/company.png">
   <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='8' fill='%234f46e5'/><text x='16' y='22' font-size='16' text-anchor='middle' fill='white' font-family='sans-serif' font-weight='700'>A</text></svg>">
   <link rel="stylesheet" href="style.css">
@@ -36,8 +36,9 @@
       <h1>AI agents that research, build, launch and ship software.</h1>
       <p class="lede">
         ACOS gives each company a team of AI agents. They find a problem people already complain about, build a
-        product for it through tested pull requests, put up a landing page with a waitlist, and ship the app once
-        people sign up. You set the budget and approve every step that matters.
+        product for it through tested pull requests, put up a landing page with a waitlist, ship the app once
+        people sign up, and sell it through your own Stripe account. You set the budget and approve every step that
+        matters.
       </p>
       <div class="actions">
         <a class="btn" href="app/">Open the dashboard</a>
@@ -50,7 +51,7 @@
 
     <section id="how" class="wrap section">
       <h2>How a company runs</h2>
-      <p class="section-lede">Four phases. Each one is a queue of tasks, a trail of messages between agents and an
+      <p class="section-lede">Five phases. Each one is a queue of tasks, a trail of messages between agents and an
         audit log you can read.</p>
       <ol class="phases">
         <li>
@@ -81,6 +82,13 @@
             that runs in the browser. It goes live on GitHub Pages next to its landing page, and the signups get an
             invitation drafted for you.</p>
         </li>
+        <li>
+          <span class="step">5</span>
+          <h3>Sell</h3>
+          <p>The finance director proposes an offer and a one-time price within your limit. Once you approve it, a
+            Stripe Payment Link goes on the landing page. Revenue is what ACOS reads back from your Stripe account,
+            never a number an agent reports.</p>
+        </li>
       </ol>
       <div class="pair">
         <figure class="shot">
@@ -100,7 +108,7 @@
         <li>
           <h3>Approvals</h3>
           <p>Merging code, publishing a landing page and shipping an app wait for you unless you turn on automatic
-            approval for that step.</p>
+            approval for that step. Nothing is ever sold without your approval.</p>
         </li>
         <li>
           <h3>A hard budget</h3>
@@ -119,8 +127,8 @@
         </li>
         <li>
           <h3>Your data, your server</h3>
-          <p>Companies are isolated from each other in the database. Your GitHub token is encrypted at rest, and
-            product code is kept in a private repository by default.</p>
+          <p>Companies are isolated from each other in the database. Your GitHub token and Stripe key are encrypted
+            at rest and never shown to agents, and product code is kept in a private repository by default.</p>
         </li>
         <li>
           <h3>Any model</h3>
@@ -164,7 +172,7 @@
 
   <footer class="foot">
     <div class="wrap foot-row">
-      <span>ACOS, the Autonomous Company Operating System. Version 0.6.0.</span>
+      <span>ACOS, the Autonomous Company Operating System. Version 0.7.0.</span>
       <a href="https://github.com/MuhammadHaiderAbbas/Autonomous-AI-Company-Platform">Source on GitHub</a>
     </div>
   </footer>

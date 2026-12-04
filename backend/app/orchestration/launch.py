@@ -64,6 +64,7 @@ from app.orchestration.engine import (
     now,
     send_message,
 )
+from app.revenue.offers import live_site_offer
 
 ACTIVE_TASK_STATUSES = ("queued", "running", "blocked")
 MAX_DRAFTS = 8
@@ -281,6 +282,7 @@ async def site_deploy(ctx: TaskContext) -> Finalizer:
         launch = await _launch(session, ctx)
         product = await session.get(Product, launch.product_id)
         token = await github_token(session, ctx.company)
+        offer = await live_site_offer(session, launch.id)
     async with GitHub(token) as gh:
         if not launch.repo_full_name:
             viewer = await gh.viewer()
@@ -313,7 +315,7 @@ async def site_deploy(ctx: TaskContext) -> Finalizer:
         files = render_site(launch.landing_copy, product_name=product.name, company_name=ctx.company.name,
                             contact_email=launch.contact_email, api_base=launch.api_base, site_key=launch.site_key,
                             site_url=launch.site_url, app_live=launch.app_published_at is not None,
-                            api_key=launch.api_key)
+                            api_key=launch.api_key, offer=offer)
         sha = await gh.commit_files(full, branch=branch, base_sha=head,
                                     files=[FileWrite(path, content) for path, content in files.items()],
                                     message="Publish the landing page (ACOS)", create_branch=False)
@@ -664,6 +666,11 @@ async def cancel_launch(session: AsyncSession, company: Company, user_id: uuid.U
     if launch.app_status in ("building", "awaiting_approval", "publishing"):
         raise HTTPException(status.HTTP_409_CONFLICT, "The app is being built or published. Let that finish (or "
                                                       "cancel the app build) before closing the waitlist.")
+    from app.orchestration.revenue import has_open_offer
+
+    if await has_open_offer(session, launch):
+        raise HTTPException(status.HTTP_409_CONFLICT, "This page is selling something. Stop selling on the Revenue "
+                                                      "page first, then close the waitlist.")
     was_live = launch.published_at is not None
     launch.status, launch.closed_at = "cancelled", now()
     await session.execute(

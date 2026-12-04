@@ -11,6 +11,7 @@ const TABS = [
   ["decisions", "Decisions"],
   ["products", "Products"],
   ["launch", "Launch"],
+  ["revenue", "Revenue"],
   ["finance", "Finance"],
   ["activity", "Activity"],
   ["settings", "Settings"],

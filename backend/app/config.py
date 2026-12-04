@@ -86,6 +86,13 @@ class Settings(BaseSettings):
     pages_poll_seconds: float = 20
     pages_timeout_minutes: float = 15
 
+    # Revenue phase: offers are sold through Stripe Payment Links on the owner's own Stripe account, and revenue is
+    # read back from Stripe's API (docs/REVENUE.md).
+    stripe_api_url: str = "https://api.stripe.com"
+    stripe_timeout_seconds: float = 30
+    # How often payments, refunds and disputes are read from Stripe for companies that sell something.
+    revenue_sync_seconds: float = 600
+
     # Serving the built dashboard from the API (single-service deployments). Empty: API only.
     static_dir: str = ""
     # The deployed commit, shown by /health (Render sets RENDER_GIT_COMMIT for Git-backed services).
@@ -115,6 +122,7 @@ class Settings(BaseSettings):
             "auto_merge": False,
             "auto_publish_site": False,
             "auto_publish_app": False,
+            "max_offer_price": 100,
         }
     )
 

@@ -1,4 +1,4 @@
-# ACOS architecture (v0.6.0)
+# ACOS architecture (v0.7.0)
 
 ## Components
 
@@ -12,10 +12,13 @@
  PostgreSQL  ◄────────── Worker(s) ──► AI gateway ──► Anthropic / OpenAI / OpenAI-compatible / Ollama / simulation
   (RLS, audit log,           │
    task queue)               ├──────► Research sources (Hacker News, GitHub, Stack Exchange)
-                             └──────► GitHub API: product repositories, pull requests, CI results (GitHub Actions),
-                                      landing-page repositories and GitHub Pages
+                             ├──────► GitHub API: product repositories, pull requests, CI results (GitHub Actions),
+                             │        landing-page repositories and GitHub Pages
+                             └──────► Stripe API (owner's key): products, prices, Payment Links; reads paid
+                                      checkouts, refunds and disputes back
 
  Visitors ──► Landing page (GitHub Pages, static) ──► API public endpoints: waitlist signup, visit count
+          │      └─ Buy button (a plain link) ──► Stripe's hosted checkout ──► back to the page's thanks.html
           └─► Product app (GitHub Pages, /app/, static) ──► API public endpoint: anonymous app-open count
                 (data stays in the visitor's browser)
 
@@ -61,6 +64,8 @@ The [VPS install](VPS.md) runs that same image on one small server (`deploy/vps/
 - **Launch layer** (`backend/app/launch`): the landing-page template (`site.py`), the published-app transform and
   security policy (`app_site.py`), the guards for the public endpoints (`guard.py`: rate limits, source
   normalisation) and launch metrics (`metrics.py`).
+- **Revenue layer** (`backend/app/revenue`): a small Stripe REST client (`stripe.py`), offer helpers for the landing
+  page (`offers.py`), the sync that reads payments back (`sync.py`) and the ledger that totals them (`ledger.py`).
 - **Website** (`site/`, `.github/workflows/pages.yml`): the ACOS homepage and a build of the dashboard for GitHub
   Pages (hash routes, server address chosen on the sign-in page, session token kept in memory).
 
@@ -80,7 +85,7 @@ The [VPS install](VPS.md) runs that same image on one small server (`deploy/vps/
 | `approvals` | Requests that need the owner |
 | `model_usage` | One row per model call: tokens, cost, latency, success |
 | `audit_logs` | Append-only history of everything that happened |
-| `integrations` | Per-owner credentials (the GitHub token, AES-256-GCM encrypted, bound to the owner) |
+| `integrations` | Per-owner credentials (the GitHub token and the Stripe key, AES-256-GCM encrypted, bound to the owner), with the Stripe key's mode and account ID |
 | `builds` | One build of a product: kind (`mvp` or `web_app`), repository, stack, plan (work items and their status), the owner's brief for an app change |
 | `pull_requests` | One row per work item's pull request: branch, head commit, CI status and log excerpt, review, fix attempts |
 | `launches` | One launch of a product: status, public site key, landing-page repository and URL, plan, copy, latest review, signup goal; the app's status, build, URL, published files and the signup gate recorded when its build started |
@@ -88,6 +93,9 @@ The [VPS install](VPS.md) runs that same image on one small server (`deploy/vps/
 | `page_views` | Anonymous daily visit counts per launch and source (no per-visit rows) |
 | `app_opens` | Anonymous daily app-open counts per launch and source |
 | `content_drafts` | Launch posts, support replies and the app invitation for the owner to edit and send: channel, text, tracked link, status, posted URL |
+| `offers` | Something sold on a landing page: name, description, button label, one-time price, status (`awaiting_approval`, `creating`, `live`, `stopped`, `replaced`, `rejected`), mode, the Stripe product, price and Payment Link IDs, the proposal and when it was last read from Stripe. At most one live and one pending offer per launch |
+| `payments` | One row per completed, paid Checkout Session read from Stripe: amount, currency, mode, time, Stripe IDs. No buyer details |
+| `payment_adjustments` | Refunds and disputes of those payments, with their current Stripe status |
 | `worker_heartbeats` | Worker liveness |
 
 ## Tenant isolation
@@ -274,6 +282,48 @@ owner: Build the app ─► build.plan ─► code.implement ─► CI ─► co
   website's dashboard. That is why apps cannot reach any server but the counter, and why the dashboard on Pages keeps
   its token in memory instead of `localStorage`.
 
+## Revenue phase
+
+([REVENUE.md](REVENUE.md) is the owner's guide.)
+
+```
+owner: Ask for an offer ─► pricing.propose ─► owner approval (start_selling, price may be changed) ─► offer.create ─► site.deploy ─► … ─► idle
+                                  ▲                │ reject with a note                                (Stripe: product,    (Buy section,
+                                  └────────────────┘ reject without one ─► idle                         price, Payment Link)  thanks.html)
+
+worker every REVENUE_SYNC_SECONDS / each serverless run / "Read now" ─► sync_company ─► payments, payment_adjustments
+```
+
+| Task | Agent | What happens |
+| --- | --- | --- |
+| `pricing.propose` | Finance Director | Proposes one offer from the product, the app's status, the counted visits, signups and app opens, any live or rejected offer and the owner's note. The platform clamps the price to between 1 and the company's `max_offer_price` (at most 10,000), records the offer and asks the owner. |
+| `offer.create` | (no model) | Creates the Stripe product, price and Payment Link with idempotency keys derived from the offer ID, saving each ID as soon as it exists so a retry continues where it stopped. Switches off the previous live link, marks the old offer `replaced`, and republishes the landing page. |
+| `site.deploy` | (no model) | As in the launch phase; the page now has a Buy section linking to the Payment Link, and a `thanks.html` that buyers return to. |
+
+- **Approval is always required.** There is no automatic selling setting. The owner can change the price when
+  approving (within 1 to 10,000); the proposed price is kept in `offers.proposal` and the approved one in the
+  approval's payload.
+- **Modes.** The key's mode (test or live) is stored with the integration; each offer records the mode it was created
+  in. An offer proposed in simulation mode cannot be approved or created with a live key.
+- **The Buy link** is a plain `<a href>` to the Payment Link URL, checked to be `https` with no quotes, angle brackets,
+  backslashes or whitespace, then escaped into the template. The page loads no Stripe script, so its CSP is
+  unchanged.
+- **Reading revenue** (`sync.py`) finds, with the system scope, the companies that have an offer with a Payment Link
+  that is live or stopped in the last 180 days, then reads each one in that company's own scope:
+  - Checkout Sessions of each Payment Link created since the last read, less 25 hours (a session can complete up to
+    24 hours after it starts); one stored as a payment only when `status = complete` and `payment_status = paid`.
+  - Refunds since the earliest of those reads less three days, and disputes since the earliest offer went live (at
+    most 180 days back), matched to stored payments by payment intent.
+  - Payments and adjustments are upserted by their Stripe IDs, so reading twice changes nothing. Errors are kept on
+    the offer (`sync_error`) and shown to the owner; outages and rate limits are retried on the next read.
+- **The ledger** (`ledger.py`) totals per currency and mode: gross, refunded (refunds that are `pending`,
+  `requires_action` or `succeeded`), disputed (disputes that are open or `lost`), and net = gross − refunded −
+  disputed, never below zero. Only live-mode totals in the company's currency are revenue; test mode is shown apart.
+- **Stopping** switches the Payment Link off synchronously (`active=false`) before anything changes in ACOS, so a page
+  never says "stopped" while the link still sells. A failure leaves the offer live and tells the owner.
+- **No webhook.** Reading by polling needs no public endpoint, works in serverless mode, and leaves nothing for an
+  outsider to forge. The cost is latency: payments appear within `REVENUE_SYNC_SECONDS` (or the next serverless run).
+
 ## Serverless mode
 
 Serverless mode ([SERVERLESS.md](SERVERLESS.md)) runs ACOS with nothing listening on a port:
@@ -346,7 +396,7 @@ The API and the worker are unchanged; they run inside a short-lived process inst
 | Runaway delegation loops | Limits on tasks per cycle, depth, attempts and research rounds; breaches escalate to the owner |
 | Tampering with history | Audit log is append-only (triggers block UPDATE, DELETE and TRUNCATE) |
 | Account takeover / open sign-up | Argon2 password hashing, signed expiring JWTs, registration closed after the first owner by default |
-| Leaked secrets | Platform secrets only via environment; `.env` is git-ignored. The one stored credential (each owner's GitHub token) is encrypted with AES-256-GCM using a key derived from `SECRETS_KEY`, bound to its owner, never returned by the API, and never included in errors |
+| Leaked secrets | Platform secrets only via environment; `.env` is git-ignored. The stored credentials (each owner's GitHub token and Stripe key) are encrypted with AES-256-GCM using a key derived from `SECRETS_KEY`, bound to their owner, never returned by the API, never given to agents, and never included in errors. In serverless mode the command that carries a key is cleared as soon as it has run |
 | An agent (or prompt injection in a CI log or repository file) tries to fake a passing build | Agents cannot write `.github/` or `.git/` paths; CI results are read by the platform from GitHub, not reported by agents; merges use the reviewed head commit; owner approval by default |
 | Agent tasks tamper with credentials | Integration rows are readable from a company's scope (the worker) but only the owner's own scope can insert, update or delete them (separate RLS policies) |
 | Code written by agents runs on the platform | It never does: it runs only in GitHub Actions in the product's repository |
@@ -360,8 +410,14 @@ The API and the worker are unchanged; they run inside a short-lived process inst
 | Serverless: callers reach ACOS tables through Supabase's API | The tables are in a schema the API does not serve; only nine functions are executable, each validating input and scoping itself with RLS |
 | Serverless: abuse of the wake-up to burn GitHub Actions time | Only linked owners and linking attempts wake the runner, at most once every three minutes; the dispatch token can only start workflows in this repository |
 | Serverless: secrets or data in public run logs | `QUIET_LOGS` hides SQL parameters and task details; secrets live in Actions secrets (masked) and Supabase Vault |
+| Fake revenue: an agent reports sales, or someone forges a payment notice | Revenue is only what the platform reads from Stripe with the owner's key; agents have no way to record a payment, and there is no webhook endpoint to post to |
+| An agent (or prompt injection) sells something the owner did not agree to, or at an abusive price | Every offer needs the owner's approval; the proposed price is clamped to the owner's maximum by code; offers are one-time Payment Links only; the offer's text is escaped into the fixed template |
+| A Stripe key is misused | A restricted key with six permissions is recommended (a full secret key gets a warning); publishable keys are refused; the key is encrypted, never shown to agents, and only used by platform code for the calls listed in REVENUE.md |
+| A retry creates duplicate products or Payment Links | Idempotency keys derived from the offer ID; each Stripe ID is saved as soon as it exists; at most one live and one pending offer per launch (unique indexes) |
+| A simulated offer is sold for real money | Offers proposed in simulation mode are refused with a live key, at approval and again when the link is created |
+| Buyers' personal data leaks through ACOS | ACOS stores only amounts, dates and Stripe IDs; names, emails and cards stay in Stripe; agents see totals only |
 
-## Known limitations in v0.6
+## Known limitations in v0.7
 
 - **Audit-log immutability depends on the table owner.** The app role owns the tables (it runs migrations), and a
   table owner can drop triggers. For stronger guarantees, run migrations as a separate owner role and give the app
@@ -406,7 +462,15 @@ The API and the worker are unchanged; they run inside a short-lived process inst
   tests. Run a first build on a test product to confirm your token's permissions.
 - **Free hosting sleeps.** On Render's free plan the service, and with it the agents, sleeps after about 15 minutes
   without traffic (see `docs/DEPLOY.md` for the optional keep-awake workflow).
-- **No revenue tracking.** No payment integrations, so revenue is always zero.
+- **Selling is basic.** One-time Payment Links only: no subscriptions, coupons, taxes or quantities, one offer per
+  landing page, and nothing is unlocked or delivered after a payment. Stripe's fees are not deducted from revenue,
+  inquiries (`warning_*` disputes) are not counted, and payments in another currency are listed but not converted.
+- **Stripe was tested against a fake.** The client follows Stripe's documented REST API (checked against the official
+  Python library's source) and runs against an in-memory fake Stripe in the tests and the browser check. Stripe's own
+  API could not be reached from where ACOS was built, and the restricted-key permission names were taken from Stripe's
+  documentation, not the Dashboard. Try test mode first.
+- **Revenue arrives by polling.** Payments appear within `REVENUE_SYNC_SECONDS` (ten minutes by default), or on the
+  next run in serverless mode, unless the owner presses **Read now**.
 - **Live updates.** The event stream polls the audit log every 1.5 s rather than using `LISTEN/NOTIFY`.
 - **Sessions.** The dashboard served by ACOS keeps its JWT in `localStorage`; the one on GitHub Pages keeps it in
   memory. A stricter deployment would use httpOnly cookies with CSRF protection.

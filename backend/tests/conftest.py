@@ -24,6 +24,7 @@ os.environ["ANTHROPIC_API_KEY"] = ""
 os.environ["CI_POLL_SECONDS"] = "0"
 os.environ["PAGES_POLL_SECONDS"] = "0"
 os.environ["GITHUB_API_URL"] = "http://fake-github.test"
+os.environ["STRIPE_API_URL"] = "http://fake-stripe.test"
 os.environ["SECRETS_KEY"] = "test-secrets-key"
 
 import asyncpg  # noqa: E402
@@ -39,6 +40,8 @@ from app.main import app  # noqa: E402
 from app.orchestration.engine import Engine  # noqa: E402
 from app.orchestration.worker import Worker  # noqa: E402
 from app.research.sources import ResearchClient  # noqa: E402
+from app.revenue import stripe  # noqa: E402
+from tests import fake_stripe  # noqa: E402
 from tests.fake_github import State, create_app  # noqa: E402
 
 BACKEND_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -90,6 +93,15 @@ def fake_github():
     github.use_transport(httpx.ASGITransport(app=create_app(state)))
     yield state
     github.use_transport(None)
+
+
+@pytest.fixture
+def fake_stripe_state():
+    """Route every Stripe client to an in-memory fake; yields its state."""
+    state = fake_stripe.State()
+    stripe.use_transport(httpx.ASGITransport(app=fake_stripe.create_app(state)))
+    yield state
+    stripe.use_transport(None)
 
 
 async def register(client: httpx.AsyncClient, email: str | None = None) -> dict[str, str]:

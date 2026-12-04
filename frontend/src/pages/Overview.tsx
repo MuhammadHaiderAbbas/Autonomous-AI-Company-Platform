@@ -26,7 +26,8 @@ export default function Overview() {
           <Stat label="AI agents" value={o.agents.total} hint={`${o.agents.working} working now`} tone={o.agents.working ? "good" : "default"} />
           <Stat label="Active tasks" value={activeTasks} hint={`${o.tasks.succeeded ?? 0} done · ${o.tasks.failed ?? 0} failed`} />
           <Stat label="AI spend" value={money(o.ai_spend)} hint="Across all companies" />
-          <Stat label="Revenue" value={money(o.revenue)} hint="No payment integrations yet" />
+          <Stat label="Revenue" value={money(o.revenue, o.revenue_currency)}
+            hint={Number(o.revenue_test) > 0 ? `Read from Stripe · ${money(o.revenue_test, o.revenue_currency)} test, not counted` : "Read from Stripe"} />
         </div>
       )}
       {o && o.pending_approvals > 0 && (

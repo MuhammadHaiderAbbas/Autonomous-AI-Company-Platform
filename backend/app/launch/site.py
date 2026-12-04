@@ -4,6 +4,9 @@ Director's copy.
 Agents choose the words and an accent colour, never markup or scripts: every piece of copy is HTML-escaped, the
 page loads only its own stylesheet and script (enforced by a Content-Security-Policy), and its one script talks
 only to this ACOS instance's public waitlist endpoints. No cookies, no third-party trackers.
+
+When the owner has approved an offer, the page also shows it with a plain link to its Stripe Payment Link: buyers pay
+on Stripe's own checkout page, and nothing about the payment passes through the page.
 """
 
 from __future__ import annotations
@@ -84,9 +87,26 @@ def _head(title: str, description: str, api_base: str) -> str:
 APP_LINK = "app/?utm_source=landing"
 
 
+def _offer_section(offer: dict[str, Any]) -> str:
+    test = ('<p class="test-note">Test mode: this checkout takes no real payments.</p>'
+            if not offer.get("livemode") else "")
+    return f"""
+  <section class="wrap offer" id="buy" aria-labelledby="buy-title">
+    <p class="eyebrow">Available now</p>
+    <h2 id="buy-title">{_e(offer.get("name"))}</h2>
+    {_paragraphs(offer.get("description", ""))}
+    <p class="price"><strong>{_e(offer.get("price"))}</strong> <span class="muted">one-time payment</span></p>
+    <a class="button" href="{_e(offer.get("url"))}">{_e(offer.get("button_label") or "Buy now")}</a>
+    <p class="muted small">You pay on Stripe's secure checkout page. Your card details are never sent to this
+       site.</p>
+    {test}
+  </section>"""
+
+
 def render_index(copy: dict[str, Any], *, product_name: str, company_name: str, contact_email: str, api_base: str,
-                 site_key: str, app_live: bool = False, api_key: str = "") -> str:
-    simulated = SIM_MARK in str(copy)
+                 site_key: str, app_live: bool = False, api_key: str = "",
+                 offer: dict[str, Any] | None = None) -> str:
+    simulated = SIM_MARK in str(copy) or SIM_MARK in str(offer or "")
     banner = ('<div class="banner">This page was generated in ACOS simulation mode, without a real AI model.</div>'
               if simulated else "")
     benefits = "".join(f"<li><h3>{_e(b.get('title'))}</h3><p>{_e(b.get('description'))}</p></li>"
@@ -96,15 +116,24 @@ def render_index(copy: dict[str, Any], *, product_name: str, company_name: str, 
                   for item in copy.get("faq", []))
     message_prompt = copy.get("message_prompt") or "Anything you would like us to know?"
     cta = _e(copy.get("cta_label") or "Join the waitlist")
+    join = f'<a class="secondary" href="#join">{cta}</a>'
+    buy = (f'<a class="secondary" href="#buy">{_e(offer.get("button_label") or "Buy now")} · '
+           f'{_e(offer.get("price"))}</a>' if offer else "")
     if app_live:  # the app is out: opening it comes first, the list becomes a way to hear about updates
         top_cta = f'<a class="top-cta" href="{APP_LINK}">Open the app</a>'
-        hero_cta = (f'<div class="actions"><a class="button" href="{APP_LINK}">Open the app</a>'
-                    f'<a class="secondary" href="#join">{cta}</a></div>'
-                    '<p class="app-note">Free while in early access. The app runs in your browser and keeps what '
-                    'you enter on your device.</p>')
+        free = "" if offer else "Free while in early access. "
+        hero_cta = (f'<div class="actions"><a class="button" href="{APP_LINK}">Open the app</a>{buy or join}</div>'
+                    f'<p class="app-note">{free}The app runs in your browser and keeps what you enter on your '
+                    'device.</p>')
+    elif offer:
+        top_cta = f'<a class="top-cta" href="#join">{cta}</a>'
+        hero_cta = f'<div class="actions"><a class="button" href="#join">{cta}</a>{buy}</div>'
     else:
         top_cta = f'<a class="top-cta" href="#join">{cta}</a>'
         hero_cta = f'<a class="button" href="#join">{cta}</a>'
+    # The spec's pricing note is a plan; once something is on sale, the offer is the only price shown.
+    pricing = "" if offer else f'<p class="pricing">{_e(copy.get("pricing_note"))}</p>'
+    offer_section = _offer_section(offer) if offer else ""
     return f"""{_head(copy.get("page_title") or product_name, copy.get("meta_description", ""), api_base)}
 <body>
 {banner}
@@ -131,8 +160,8 @@ def render_index(copy: dict[str, Any], *, product_name: str, company_name: str, 
     <h2 id="how-title">How it works</h2>
     <ol class="steps">{steps}</ol>
     <p class="audience">{_e(copy.get("audience"))}</p>
-    <p class="pricing">{_e(copy.get("pricing_note"))}</p>
-  </section>
+    {pricing}
+  </section>{offer_section}
   <section class="wrap join" id="join" aria-labelledby="join-title">
     <h2 id="join-title">{_e(copy.get("cta_label") or "Join the waitlist")}</h2>
     <p>{_e(copy.get("signup_prompt"))}</p>
@@ -173,8 +202,17 @@ def render_index(copy: dict[str, Any], *, product_name: str, company_name: str, 
 
 
 def render_privacy(*, product_name: str, company_name: str, contact_email: str, api_base: str,
-                   app_live: bool = False) -> str:
+                   app_live: bool = False, offer: dict[str, Any] | None = None) -> str:
     contact = f'<a href="mailto:{_e(contact_email)}">{_e(contact_email)}</a>'
+    payments_section = f"""
+  <h2>Payments</h2>
+  <p>If you buy {_e(offer.get("name"))}, you pay on a checkout page run by Stripe, which processes your payment under
+     its own privacy policy. Your card details go to Stripe, not to this site. {_e(company_name)} sees your purchase
+     in its Stripe account, including the name and email address you give at checkout, to provide what you bought,
+     handle refunds and keep the records the law requires.</p>""" if offer else ""
+    sharing = ("We do not sell your information. Payments are processed by Stripe, as described above; everything "
+               "else is stored in the operator's own workspace." if offer else
+               "We do not sell or share your information. It is stored in the operator's own workspace.")
     app_section = f"""
   <h2>The {_e(product_name)} app</h2>
   <p>The app runs in your browser. What you enter is kept in your browser's storage on your device; we do not
@@ -204,11 +242,29 @@ def render_privacy(*, product_name: str, company_name: str, contact_email: str, 
      per traffic source; nothing that identifies you is stored with them, and browsers that send Do Not Track or
      Global Privacy Control are not counted. The page is hosted by GitHub Pages, which may process technical data
      such as your IP address to deliver it.</p>
-{app_section}
+{app_section}{payments_section}
   <h2>Sharing</h2>
-  <p>We do not sell or share your information. It is stored in the operator's own workspace.</p>
+  <p>{sharing}</p>
   <h2>Your rights</h2>
   <p>Write to {contact} to see, correct or delete your information, or to leave the waitlist.</p>
+  <p><a href="./">Back to {_e(product_name)}</a></p>
+</main>
+</body>
+</html>
+"""
+
+
+def render_thanks(*, product_name: str, company_name: str, contact_email: str, api_base: str) -> str:
+    """Where Stripe sends buyers after checkout. It confirms nothing by itself: Stripe's receipt does."""
+    contact = f'<a href="mailto:{_e(contact_email)}">{_e(contact_email)}</a>'
+    return f"""{_head(f"Thank you · {product_name}", f"Thank you for supporting {product_name}.", api_base)}
+<body>
+<header class="wrap top"><a class="brand" href="./">{_e(product_name)}</a></header>
+<main class="wrap prose">
+  <h1>Thank you</h1>
+  <p>Thank you for supporting {_e(product_name)}. Your payment was made on Stripe's checkout page; any receipt
+     comes from Stripe or from {_e(company_name)}.</p>
+  <p>Questions about your purchase, or a refund: write to {contact}.</p>
   <p><a href="./">Back to {_e(product_name)}</a></p>
 </main>
 </body>
@@ -271,6 +327,11 @@ main > .wrap + .wrap { margin-top: 56px; }  /* beats .wrap's margin: 0 auto */
 .steps { padding-left: 22px; margin: 0 0 20px; }
 .steps li { margin-bottom: 8px; }
 .audience, .pricing { color: var(--muted); margin: 8px 0 0; }
+.offer { border: 2px solid var(--accent); border-radius: 16px; padding: 28px 24px; max-width: 720px; }
+.offer .price { font-size: 22px; margin: 16px 0 18px; }
+.small { font-size: 14px; margin: 14px 0 0; }
+.test-note { background: #fef3c7; color: #78350f; border-radius: 8px; padding: 8px 12px; font-size: 14px;
+  margin: 12px 0 0; }
 .join { background: var(--surface); border: 1px solid var(--border); border-radius: 16px; padding: 28px 24px;
   max-width: 720px; }
 .signup label { display: block; font-weight: 600; font-size: 15px; margin: 14px 0 6px; }
@@ -300,7 +361,7 @@ input:focus-visible, textarea:focus-visible, button:focus-visible, a:focus-visib
   body { font-size: 16px; }
   .hero { padding-top: 24px; }
   .lede { font-size: 18px; }
-  .join { padding: 22px 20px; border-radius: 0; border-left: 0; border-right: 0; }
+  .join, .offer { padding: 22px 20px; border-radius: 0; border-left: 0; border-right: 0; }
   .signup .row button { width: 100%; }
 }
 """
@@ -407,15 +468,19 @@ SITE_JS = """(function () {
 
 def render_site(copy: dict[str, Any], *, product_name: str, company_name: str, contact_email: str, api_base: str,
                 site_key: str, site_url: str | None = None, app_live: bool = False,
-                api_key: str = "") -> dict[str, str]:
-    """All files of the landing page, by path (the app, when there is one, lives under app/ and is separate)."""
+                api_key: str = "", offer: dict[str, Any] | None = None) -> dict[str, str]:
+    """All files of the landing page, by path (the app, when there is one, lives under app/ and is separate).
+
+    ``thanks.html`` is written once something is on sale and stays in the repository afterwards, so a buyer who was
+    already at checkout when the offer stopped still lands on it."""
     light, dark = ACCENTS.get(str(copy.get("accent")), ACCENTS["indigo"])
     common = {"product_name": product_name, "company_name": company_name, "contact_email": contact_email,
               "api_base": api_base}
     where = f" at {site_url}" if site_url else ""
-    return {
-        "index.html": render_index(copy, site_key=site_key, app_live=app_live, api_key=api_key, **common),
-        "privacy.html": render_privacy(app_live=app_live, **common),
+    files = {
+        "index.html": render_index(copy, site_key=site_key, app_live=app_live, api_key=api_key, offer=offer,
+                                   **common),
+        "privacy.html": render_privacy(app_live=app_live, offer=offer, **common),
         "style.css": STYLE_CSS.replace("ACCENT_LIGHT", light).replace("ACCENT_DARK", dark),
         "site.js": SITE_JS,
         ".nojekyll": "",
@@ -423,5 +488,10 @@ def render_site(copy: dict[str, Any], *, product_name: str, company_name: str, c
                       "generated by ACOS: changes made here are overwritten the next time ACOS publishes the page. "
                       "Waitlist signups go to the owner's ACOS workspace, not to this repository."
                       + (" The app under app/ is built in the product's own repository (web/) and published here "
-                         "by ACOS." if app_live else "") + "\n"),
+                         "by ACOS." if app_live else "")
+                      + (" Payments go through a Stripe Payment Link on the owner's Stripe account." if offer else "")
+                      + "\n"),
     }
+    if offer:
+        files["thanks.html"] = render_thanks(**common)
+    return files

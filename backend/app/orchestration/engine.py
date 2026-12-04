@@ -30,6 +30,7 @@ from app.config import get_settings
 from app.db import Scope, new_session
 from app.models import Agent, AgentMessage, Approval, Company, Task
 from app.research.sources import ResearchClient, ResearchError
+from app.revenue.stripe import StripeError
 
 log = logging.getLogger("acos.engine")
 
@@ -393,7 +394,7 @@ class Engine:
         except BudgetExceeded as exc:
             await self._handle_budget(task_id, company_id, exc)
             return "blocked"
-        except GitHubError as exc:
+        except (GitHubError, StripeError) as exc:
             return await self._handle_failure(task_id, company_id, str(exc), retry=exc.retryable)
         except (LimitExceeded, TaskFailure) as exc:
             await self._handle_failure(task_id, company_id, str(exc), retry=False)

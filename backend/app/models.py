@@ -278,6 +278,7 @@ class Integration(Base):
     account_login: Mapped[str] = mapped_column(String(255))
     token_ciphertext: Mapped[str] = mapped_column(Text)
     token_hint: Mapped[str] = mapped_column(String(20), server_default="")
+    details: Mapped[dict[str, Any]] = mapped_column(JSONB, server_default="{}")
     created_at: Mapped[datetime] = _created()
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), onupdate=_utcnow
@@ -430,6 +431,66 @@ class ContentDraft(Base):
     )
     approved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     posted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+# --- Revenue (migration 0006, docs/REVENUE.md) ----------------------------------------------------------------------
+
+
+class Offer(Base):
+    __tablename__ = "offers"
+    id: Mapped[uuid.UUID] = _uuid_pk()
+    company_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("companies.id"))
+    launch_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True))
+    product_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True))
+    status: Mapped[str] = mapped_column(String(30), server_default="awaiting_approval")
+    name: Mapped[str] = mapped_column(String(120))
+    description: Mapped[str] = mapped_column(Text, server_default="")
+    button_label: Mapped[str] = mapped_column(String(40), server_default="")
+    unit_amount: Mapped[int] = mapped_column(BigInteger)  # minor units (pence)
+    currency: Mapped[str] = mapped_column(String(3))
+    proposal: Mapped[dict[str, Any]] = mapped_column(JSONB, server_default="{}")
+    simulated: Mapped[bool] = mapped_column(Boolean, server_default="false")
+    livemode: Mapped[bool | None] = mapped_column(Boolean)
+    stripe_product_id: Mapped[str | None] = mapped_column(String(255))
+    stripe_price_id: Mapped[str | None] = mapped_column(String(255))
+    stripe_payment_link_id: Mapped[str | None] = mapped_column(String(255))
+    payment_link_url: Mapped[str | None] = mapped_column(Text)
+    synced_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    sync_error: Mapped[str | None] = mapped_column(Text)
+    created_at: Mapped[datetime] = _created()
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), onupdate=_utcnow
+    )
+    live_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    stopped_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class Payment(Base):
+    __tablename__ = "payments"
+    id: Mapped[uuid.UUID] = _uuid_pk()
+    company_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("companies.id"))
+    offer_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True))
+    stripe_session_id: Mapped[str] = mapped_column(String(255), unique=True)
+    stripe_payment_intent_id: Mapped[str | None] = mapped_column(String(255))
+    amount: Mapped[int] = mapped_column(BigInteger)
+    currency: Mapped[str] = mapped_column(String(3))
+    livemode: Mapped[bool] = mapped_column(Boolean)
+    paid_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    recorded_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class PaymentAdjustment(Base):
+    __tablename__ = "payment_adjustments"
+    id: Mapped[uuid.UUID] = _uuid_pk()
+    company_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("companies.id"))
+    payment_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True))
+    kind: Mapped[str] = mapped_column(String(10))  # refund | dispute
+    stripe_id: Mapped[str] = mapped_column(String(255), unique=True)
+    amount: Mapped[int] = mapped_column(BigInteger)
+    currency: Mapped[str] = mapped_column(String(3))
+    status: Mapped[str] = mapped_column(String(40))
+    occurred_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 
 # --- Serverless mode (migration 0005, docs/SERVERLESS.md) ---------------------------------------------------------

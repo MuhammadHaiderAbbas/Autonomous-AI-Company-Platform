@@ -108,7 +108,7 @@ Go to **GitHub → Settings → Secrets and variables → Actions → Secrets**:
 | Secret | Value |
 | --- | --- |
 | `DATABASE_URL` | The address from step 2 |
-| `SECRETS_KEY` | A random value (`openssl rand -hex 32`). It encrypts the GitHub token you give the agents. Keep it: changing it means reconnecting GitHub |
+| `SECRETS_KEY` | A random value (`openssl rand -hex 32`). It encrypts the GitHub token and the Stripe key you connect in the dashboard. Keep it: changing it means reconnecting them |
 | `REGISTRATION_CODE` | A long random phrase. You type it once in the dashboard to link your account |
 | `ANTHROPIC_API_KEY` | Optional: to use real AI models (see below). Without one, agents produce clearly labelled simulated output |
 
@@ -175,6 +175,9 @@ Everything works as on a server:
 - **Integrations:** connect GitHub. This is the token the coding agents use for product repositories; see
   [DEPLOY.md, step 4](DEPLOY.md#4-let-the-coding-agents-use-github) for its permissions.
 - Then create a company, research, build, launch and ship.
+- To sell, connect Stripe under **Integrations** too ([REVENUE.md](REVENUE.md)). Nothing else needs setting up: there
+  is no webhook. Each run of the agents' workflow reads new payments from Stripe, so they appear within about 20
+  minutes, or sooner when you press **Read now** on the Revenue page (which starts a run if none is going).
 
 Landing pages and apps published from now on send their signups and counts to Supabase.
 

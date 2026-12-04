@@ -7,6 +7,7 @@ from fastapi import APIRouter, Depends, status
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.api.revenue import revenue_summary
 from app.audit import audit
 from app.deps import CompanyContext, company_context, get_current_user_id, user_session
 from app.models import Agent, Approval, Company, Decision, ModelUsage, Product, Task
@@ -152,7 +153,8 @@ async def finance(ctx: CompanyContext = Depends(company_context)) -> dict:
         "actual_spend": str(company.ai_spend),
         "remaining": str(Decimal(company.ai_budget_limit) - Decimal(company.ai_spend)),
         "note": "Actual spend is the platform's own record of AI usage, priced from configured model prices. "
-                "There is no revenue yet: there are no payment integrations.",
+                "Revenue is only what Stripe reports for this company's Payment Links (see the Revenue page).",
+        "revenue": {k: v for k, v in (await revenue_summary(s, company)).items() if k in ("live", "test")},
         "by_agent_model": [
             {"agent": a, "provider": p, "model": m, "calls": c, "input_tokens": int(i or 0),
              "output_tokens": int(o or 0), "cost": str(cost or 0)}

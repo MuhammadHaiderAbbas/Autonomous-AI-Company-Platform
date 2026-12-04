@@ -177,6 +177,10 @@ The agents use the free simulation until you add a key:
 
 Each company's budget still caps what the agents can spend ([README](../README.md#using-real-ai-models)).
 
+To sell through Stripe, connect a restricted key under **Integrations** in the dashboard
+([REVENUE.md](REVENUE.md)); it is not a setting in `.env`. The server needs no webhook or open port for it: the agents
+read new payments every 10 minutes (`REVENUE_SYNC_SECONDS` in `.env`).
+
 ## Updates
 
 - After CI passes on `main`, the **Image** workflow builds the image for x86 and ARM. It publishes it as

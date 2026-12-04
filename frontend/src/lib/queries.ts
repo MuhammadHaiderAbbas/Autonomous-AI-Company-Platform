@@ -19,8 +19,10 @@ import type {
   Message,
   Opportunity,
   Product,
+  RevenueReport,
   Signup,
   Source,
+  StripeIntegration,
   SystemStatus,
   Task,
 } from "./types";
@@ -32,6 +34,7 @@ export const keys = {
   global: ["global"] as const,
   system: ["system"] as const,
   github: ["integrations", "github"] as const,
+  stripe: ["integrations", "stripe"] as const,
 };
 
 export const useCompanies = () => useQuery({ queryKey: keys.companies, queryFn: () => api<CompanySummary[]>("/companies") });
@@ -41,6 +44,8 @@ export const useSystemStatus = () =>
   useQuery({ queryKey: keys.system, queryFn: () => api<SystemStatus>("/system/status"), refetchInterval: 15000 });
 export const useGitHub = () =>
   useQuery({ queryKey: keys.github, queryFn: () => api<GitHubIntegration>("/integrations/github") });
+export const useStripe = () =>
+  useQuery({ queryKey: keys.stripe, queryFn: () => api<StripeIntegration>("/integrations/stripe") });
 export const usePendingApprovals = () =>
   useQuery({ queryKey: keys.approvals, queryFn: () => api<Approval[]>("/approvals"), refetchInterval: 10000 });
 
@@ -78,6 +83,11 @@ export const useSignups = (id: string, launchId: string) =>
   useQuery({ ...companyQuery<Signup[]>(id, `/launches/${launchId}/signups`), refetchInterval: 30000 });
 export const useDrafts = (id: string, launchId: string, poll: boolean) =>
   useQuery({ ...companyQuery<ContentDraft[]>(id, `/launches/${launchId}/drafts`), refetchInterval: poll ? 4000 : false });
+export const useRevenue = (id: string) =>
+  useQuery({
+    ...companyQuery<RevenueReport>(id, "/revenue"),
+    refetchInterval: (q) => (q.state.data?.offers.some((o) => o.status === "creating") ? 4000 : 30000),
+  });
 export const useCompanyApprovals = (id: string) => useQuery(companyQuery<Approval[]>(id, "/approvals"));
 export const useFinance = (id: string) => useQuery(companyQuery<FinanceReport>(id, "/finance"));
 export const useMessages = (id: string) => useQuery(companyQuery<Message[]>(id, "/messages"));

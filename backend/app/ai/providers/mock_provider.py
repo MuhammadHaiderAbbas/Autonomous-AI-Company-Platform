@@ -208,6 +208,20 @@ class MockProvider:
             recommendations=[SIM + "Use the economy model tier for research extraction."],
         )
 
+    def _pricing_propose(self, h: dict) -> o.PricingProposal:
+        price = float(h.get("suggested_price") or 19)
+        return o.PricingProposal(
+            offer_name=SIM + f"Founding supporter of {h.get('product_name') or 'the product'}"[:60],
+            description=SIM + "A one-time payment that supports early development. You keep using the app as it "
+                              "is today, and we will email you about new features first.",
+            price=price,
+            button_label="Support early access",
+            rationale=SIM + f"{h.get('signups', 0)} waitlist signups so far; a modest one-time price tests "
+                            "willingness to pay without a subscription.",
+            evidence=[SIM + f"Waitlist signups: {h.get('signups', 0)}"],
+            risks=[SIM + "Willingness to pay is unproven; this is a test with real money."],
+        )
+
     def _ceo_review(self, h: dict) -> o.CycleReview:
         return o.CycleReview(
             company_report=SIM + f"Cycle complete: {h.get('product_name')} is specified and architected.",

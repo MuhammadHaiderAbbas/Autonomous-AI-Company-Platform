@@ -74,7 +74,7 @@ async def test_full_autonomous_cycle(client):
     assert all(row["provider"] == "mock" for row in finance["by_agent_model"])
 
     overview = await _get(client, owner, "/system/overview")
-    assert overview["revenue"] == "0"
+    assert Decimal(overview["revenue"]) == 0 and Decimal(overview["revenue_test"]) == 0  # nothing sold yet
 
 
 async def test_two_companies_run_independently(client):

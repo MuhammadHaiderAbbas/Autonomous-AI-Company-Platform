@@ -22,6 +22,7 @@ from app.models import Company, ContentDraft, Launch, Product, WaitlistSignup
 from app.orchestration import launch as launch_ops
 from app.orchestration import ship as ship_ops
 from app.orchestration.engine import now
+from app.revenue.offers import live_site_offer
 from app.schemas import (
     AppBuildRequest,
     BuildOut,
@@ -186,7 +187,8 @@ async def preview(launch_id: uuid.UUID, ctx: CompanyContext = Depends(company_co
     product = await ctx.session.get(Product, launch.product_id)
     page = render_index(launch.landing_copy, product_name=product.name, company_name=ctx.company.name,
                         contact_email=launch.contact_email, api_base=launch.api_base, site_key=launch.site_key,
-                        app_live=launch.app_published_at is not None, api_key=launch.api_key)
+                        app_live=launch.app_published_at is not None, api_key=launch.api_key,
+                        offer=await live_site_offer(ctx.session, launch.id))
     light, dark = ACCENTS.get(str(launch.landing_copy.get("accent")), ACCENTS["indigo"])
     css = STYLE_CSS.replace("ACCENT_LIGHT", light).replace("ACCENT_DARK", dark)
     # Inline the stylesheet and drop the script: the preview frame is sandboxed and display only.

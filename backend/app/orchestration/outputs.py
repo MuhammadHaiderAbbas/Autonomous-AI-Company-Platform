@@ -320,3 +320,18 @@ class AppInvite(BaseModel):
     body: str = Field(description="The invitation email to waitlist members. Put {link} where the app link goes. "
                                   "Plain text; honest about what works today and that it is early access.")
     notes: str = Field(description="Advice for the owner on sending it (BCC, timing, follow-up)")
+
+
+class PricingProposal(BaseModel):
+    offer_name: str = Field(max_length=80, description="What the buyer pays for, as shown on Stripe's checkout "
+                                                       "page, e.g. 'Founding supporter: lifetime access'")
+    description: str = Field(max_length=600, description="Plain text: exactly what the buyer gets and when. Only "
+                                                         "what exists today or the owner has committed to; no "
+                                                         "invented guarantees, deadlines or features.")
+    price: float = Field(gt=0, le=10000, description="The one-time price in the company's currency (major units, "
+                                                     "e.g. 19 for £19)")
+    button_label: str = Field(max_length=40, description="The buy button's label, e.g. 'Become a founding "
+                                                         "supporter'")
+    rationale: str = Field(max_length=1500, description="Why this price, citing the facts below")
+    evidence: list[str] = Field(description="Facts from the brief that support the price, quoted as given")
+    risks: list[str] = Field(description="What could make this price or offer wrong")
