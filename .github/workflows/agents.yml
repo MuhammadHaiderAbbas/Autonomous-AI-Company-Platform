@@ -1,0 +1,77 @@
+name: Agents
+
+# Runs the AI agents without a server (serverless mode, docs/SERVERLESS.md): the database is on Supabase, and this
+# workflow is the agents' runner. It links dashboard accounts, carries out the changes the owner made in the dashboard,
+# runs the agents' tasks and caches what the dashboard shows, then stops.
+#
+# It starts on a schedule and when the dashboard asks for it (Supabase starts it through workflow_dispatch). It does
+# nothing until the repository variable SUPABASE_URL is set. Setup: docs/SERVERLESS.md.
+
+on:
+  schedule:
+    - cron: "7,27,47 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: write  # to start the next run when tasks are due soon
+
+# One run at a time; a run asked for while one is going waits for it instead of being dropped.
+concurrency:
+  group: acos-agents
+  cancel-in-progress: false
+
+jobs:
+  run:
+    if: vars.SUPABASE_URL != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: backend
+    env:
+      DATABASE_URL: ${{ secrets.DATABASE_URL }}
+      DATABASE_SCHEMA: ${{ vars.DATABASE_SCHEMA || 'acos' }}
+      SECRETS_KEY: ${{ secrets.SECRETS_KEY }}
+      REGISTRATION_CODE: ${{ secrets.REGISTRATION_CODE }}
+      ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+      OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+      AI_ROUTE_STRATEGIC: ${{ vars.AI_ROUTE_STRATEGIC || 'mock:mock-strategic' }}
+      AI_ROUTE_ECONOMY: ${{ vars.AI_ROUTE_ECONOMY || 'mock:mock-economy' }}
+      SUPABASE_URL: ${{ vars.SUPABASE_URL }}
+      SUPABASE_PUBLISHABLE_KEY: ${{ vars.SUPABASE_PUBLISHABLE_KEY }}
+      ENVIRONMENT: production
+      ALLOW_REGISTRATION: "false"
+      # This repository's run logs are public: keep SQL parameters and task details out of them.
+      QUIET_LOGS: "true"
+      RUNNER_BUDGET_SECONDS: "1200"
+      RUNNER_LINGER_SECONDS: "240"
+    steps:
+      - name: Check the secrets
+        run: |
+          missing=""
+          for name in DATABASE_URL SECRETS_KEY REGISTRATION_CODE; do
+            [ -n "${!name}" ] || missing="$missing $name"
+          done
+          if [ -n "$missing" ]; then
+            echo "::error::Add these repository secrets first (docs/SERVERLESS.md):$missing"
+            exit 1
+          fi
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          version: "0.11.32"
+          python-version: "3.12"
+          enable-cache: true
+          cache-dependency-glob: backend/uv.lock
+      - run: uv sync --frozen --no-dev
+      - name: Update the database
+        run: uv run --no-sync alembic upgrade head
+      - name: Run the agents
+        id: agents
+        run: uv run --no-sync python -m app.serverless
+      - name: Start the next run (tasks are due soon)
+        if: steps.agents.outputs.more_work == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run agents.yml --repo "${{ github.repository }}" --ref "${{ github.ref_name }}"

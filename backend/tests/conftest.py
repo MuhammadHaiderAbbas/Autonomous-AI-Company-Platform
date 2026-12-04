@@ -11,7 +11,10 @@ from urllib.parse import urlparse
 TEST_DATABASE_URL = os.environ.get(
     "TEST_DATABASE_URL", "postgresql+asyncpg://acos:acos@localhost:5432/acos_test"
 )
+# Set TEST_DATABASE_SCHEMA (e.g. "acos") to run everything in a dedicated schema, as on a shared Supabase project.
+TEST_DATABASE_SCHEMA = os.environ.get("TEST_DATABASE_SCHEMA", "")
 os.environ["DATABASE_URL"] = TEST_DATABASE_URL
+os.environ["DATABASE_SCHEMA"] = TEST_DATABASE_SCHEMA
 os.environ["ALLOW_REGISTRATION"] = "true"
 os.environ["AI_ROUTE_STRATEGIC"] = "mock:mock-strategic"
 os.environ["AI_ROUTE_ECONOMY"] = "mock:mock-economy"
@@ -56,6 +59,12 @@ async def _recreate_database() -> None:
         await conn.execute(f'CREATE DATABASE "{name}"')
     finally:
         await conn.close()
+    if TEST_DATABASE_SCHEMA:
+        conn = await asyncpg.connect(_plain_dsn(TEST_DATABASE_URL))
+        try:
+            await conn.execute(f"CREATE SCHEMA {TEST_DATABASE_SCHEMA}")
+        finally:
+            await conn.close()
 
 
 @pytest.fixture(scope="session", autouse=True)

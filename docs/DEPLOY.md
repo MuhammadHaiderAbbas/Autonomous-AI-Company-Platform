@@ -16,6 +16,10 @@ This puts ACOS on the internet at no cost:
 
 It takes about 20 minutes. You need a GitHub account (you have one), and free Neon and Render accounts.
 
+> **No server at all?** [SERVERLESS.md](SERVERLESS.md) runs ACOS on GitHub (Pages and Actions) and a Supabase
+> project instead, with nothing that sleeps or needs hosting. Changes in the dashboard are slower there, because the
+> agents' runner has to start first.
+
 ## What "free" means here
 
 | Limit | Effect on ACOS |
@@ -146,7 +150,8 @@ This repository publishes its own website with GitHub Pages: the ACOS homepage a
    **GitHub Actions**. (With "Deploy from a branch", GitHub publishes this repository's README instead of the
    website.) Free accounts need the repository to be public for Pages.
 2. Make sure the `ACOS_URL` repository variable from step 3 is set. The dashboard on Pages connects to that server
-   by default; visitors can also enter another server's address on its sign-in page.
+   by default; visitors can also enter another server's address on its sign-in page. (In serverless mode, the
+   `SUPABASE_URL` and `SUPABASE_PUBLISHABLE_KEY` variables are set instead; see [SERVERLESS.md](SERVERLESS.md).)
 3. Let the server accept the dashboard's origin: `CORS_ORIGINS` must include `https://<your-user>.github.io`. The
    blueprint sets it for this repository; for a fork, change it in Render → the service → **Environment**.
 4. Open the **Actions** tab and run the **Pages** workflow (it also runs on every push to `main` that changes the

@@ -312,7 +312,8 @@ async def site_deploy(ctx: TaskContext) -> Finalizer:
             raise GitHubError("The new repository has no initial commit yet", retryable=True)
         files = render_site(launch.landing_copy, product_name=product.name, company_name=ctx.company.name,
                             contact_email=launch.contact_email, api_base=launch.api_base, site_key=launch.site_key,
-                            site_url=launch.site_url, app_live=launch.app_published_at is not None)
+                            site_url=launch.site_url, app_live=launch.app_published_at is not None,
+                            api_key=launch.api_key)
         sha = await gh.commit_files(full, branch=branch, base_sha=head,
                                     files=[FileWrite(path, content) for path, content in files.items()],
                                     message="Publish the landing page (ACOS)", create_branch=False)
@@ -596,7 +597,7 @@ async def _run(session: AsyncSession, company: Company, user_id: uuid.UUID, laun
 
 async def start_launch(session: AsyncSession, company: Company, user_id: uuid.UUID, *, product: Product,
                        contact_email: str, api_base: str, repo_name_: str | None, repo_owner: str | None,
-                       signup_goal: int | None) -> Launch:
+                       signup_goal: int | None, api_key: str = "") -> Launch:
     if product.status not in ("built", "launched"):
         raise HTTPException(status.HTTP_409_CONFLICT, "Only a built product can be launched. Build it first.")
     await _guard_idle(session, company)
@@ -607,6 +608,7 @@ async def start_launch(session: AsyncSession, company: Company, user_id: uuid.UU
         raise HTTPException(status.HTTP_409_CONFLICT, "This product already has a launch")
     launch = Launch(company_id=company.id, product_id=product.id, cycle_id=uuid.uuid4(), status="planning",
                     site_key=secrets.token_urlsafe(24), contact_email=contact_email, api_base=api_base.rstrip("/"),
+                    api_key=api_key,
                     requested_repo_name=repo_name_ or None, repo_owner=repo_owner or None, plan={}, landing_copy={},
                     review={}, signup_goal=signup_goal or 50)
     session.add(launch)

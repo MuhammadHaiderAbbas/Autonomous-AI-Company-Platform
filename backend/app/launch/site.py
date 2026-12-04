@@ -33,6 +33,19 @@ def public_endpoint(api_base: str, site_key: str) -> str:
     return f"{api_base.rstrip('/')}/api/v1/public/sites/{site_key}"
 
 
+def supabase_function(api_base: str, name: str) -> str:
+    """The URL of a database function that pages call through Supabase's API in serverless mode (no ACOS server).
+    See migration 0005."""
+    return f"{api_base.rstrip('/')}/rest/v1/rpc/acos_public_{name}"
+
+
+def _form_attributes(api_base: str, site_key: str, api_key: str) -> str:
+    if api_key:  # serverless: the page calls Supabase directly with its public key
+        return (f'data-endpoint="{_e(api_base.rstrip("/"))}" data-key="{_e(api_key)}" '
+                f'data-site="{_e(site_key)}"')
+    return f'data-endpoint="{_e(public_endpoint(api_base, site_key))}"'
+
+
 def _origin(url: str) -> str:
     parts = urlsplit(url)
     return f"{parts.scheme}://{parts.netloc}"
@@ -72,7 +85,7 @@ APP_LINK = "app/?utm_source=landing"
 
 
 def render_index(copy: dict[str, Any], *, product_name: str, company_name: str, contact_email: str, api_base: str,
-                 site_key: str, app_live: bool = False) -> str:
+                 site_key: str, app_live: bool = False, api_key: str = "") -> str:
     simulated = SIM_MARK in str(copy)
     banner = ('<div class="banner">This page was generated in ACOS simulation mode, without a real AI model.</div>'
               if simulated else "")
@@ -123,7 +136,7 @@ def render_index(copy: dict[str, Any], *, product_name: str, company_name: str, 
   <section class="wrap join" id="join" aria-labelledby="join-title">
     <h2 id="join-title">{_e(copy.get("cta_label") or "Join the waitlist")}</h2>
     <p>{_e(copy.get("signup_prompt"))}</p>
-    <form id="waitlist" class="signup" data-endpoint="{_e(public_endpoint(api_base, site_key))}" novalidate>
+    <form id="waitlist" class="signup" {_form_attributes(api_base, site_key, api_key)} novalidate>
       <label for="email">Email address</label>
       <div class="row">
         <input id="email" name="email" type="email" autocomplete="email" maxlength="254" required
@@ -297,6 +310,26 @@ SITE_JS = """(function () {
   var form = document.getElementById("waitlist");
   if (!form) return;
   var endpoint = form.getAttribute("data-endpoint");
+  // With a key, the page calls database functions through Supabase's API (ACOS without a server); errors come back
+  // as {ok: false, status} there. Without one, it calls the ACOS server's public endpoints.
+  var apiKey = form.getAttribute("data-key");
+  var siteKey = form.getAttribute("data-site");
+  function send(kind, payload) {
+    if (!apiKey) {
+      // A text/plain body keeps this a simple cross-origin request (no preflight).
+      return fetch(endpoint + "/" + kind, { method: "POST", body: JSON.stringify(payload) })
+        .then(function (res) { return res.ok ? 200 : res.status; });
+    }
+    payload.site_key = siteKey;
+    var headers = { "Content-Type": "application/json", apikey: apiKey };
+    if (/^eyJ/.test(apiKey)) headers.Authorization = "Bearer " + apiKey;
+    return fetch(endpoint + "/rest/v1/rpc/acos_public_" + kind, {
+      method: "POST", headers: headers, body: JSON.stringify(payload)
+    }).then(function (res) {
+      if (!res.ok) return res.status;
+      return res.json().then(function (data) { return data && data.ok === false ? data.status || 500 : 200; });
+    });
+  }
   var params = new URLSearchParams(window.location.search);
   function clean(value) {
     return String(value || "").toLowerCase().replace(/[^a-z0-9._-]/g, "").slice(0, 60);
@@ -313,10 +346,10 @@ SITE_JS = """(function () {
   // Anonymous visit count. Browsers that ask not to be tracked are not counted.
   var optedOut = navigator.globalPrivacyControl === true || navigator.doNotTrack === "1";
   if (!optedOut) {
-    var visit = JSON.stringify({ source: source, path: window.location.pathname.slice(0, 200) });
+    var visit = { source: source, path: window.location.pathname.slice(0, 200) };
     try {
-      if (!(navigator.sendBeacon && navigator.sendBeacon(endpoint + "/visit", visit))) {
-        fetch(endpoint + "/visit", { method: "POST", body: visit, keepalive: true }).catch(function () {});
+      if (apiKey || !(navigator.sendBeacon && navigator.sendBeacon(endpoint + "/visit", JSON.stringify(visit)))) {
+        send("visit", visit).catch(function () {});
       }
     } catch (e) { /* counting is best effort */ }
   }
@@ -341,25 +374,24 @@ SITE_JS = """(function () {
     }
     button.disabled = true;
     show("Joining\\u2026", false);
-    var body = JSON.stringify({
+    var body = {
       email: email.value.trim(),
       message: form.elements.message.value,
       source: source,
       consent: true,
       website: form.elements.website.value
-    });
-    // A text/plain body keeps this a simple cross-origin request (no preflight).
-    fetch(endpoint + "/signup", { method: "POST", body: body })
-      .then(function (res) {
-        if (res.ok) {
+    };
+    send("signup", body)
+      .then(function (code) {
+        if (code === 200) {
           form.reset();
           form.classList.add("done");
           show("Thanks, you're on the list. We'll be in touch.", false);
-        } else if (res.status === 429) {
+        } else if (code === 429) {
           show("Too many attempts. Please try again in a few minutes.", true);
-        } else if (res.status === 410) {
+        } else if (code === 410) {
           show("This waitlist is closed.", true);
-        } else if (res.status === 422) {
+        } else if (code === 422) {
           show("Please check your email address.", true);
         } else {
           show("Something went wrong. Please try again later.", true);
@@ -374,14 +406,15 @@ SITE_JS = """(function () {
 
 
 def render_site(copy: dict[str, Any], *, product_name: str, company_name: str, contact_email: str, api_base: str,
-                site_key: str, site_url: str | None = None, app_live: bool = False) -> dict[str, str]:
+                site_key: str, site_url: str | None = None, app_live: bool = False,
+                api_key: str = "") -> dict[str, str]:
     """All files of the landing page, by path (the app, when there is one, lives under app/ and is separate)."""
     light, dark = ACCENTS.get(str(copy.get("accent")), ACCENTS["indigo"])
     common = {"product_name": product_name, "company_name": company_name, "contact_email": contact_email,
               "api_base": api_base}
     where = f" at {site_url}" if site_url else ""
     return {
-        "index.html": render_index(copy, site_key=site_key, app_live=app_live, **common),
+        "index.html": render_index(copy, site_key=site_key, app_live=app_live, api_key=api_key, **common),
         "privacy.html": render_privacy(app_live=app_live, **common),
         "style.css": STYLE_CSS.replace("ACCENT_LIGHT", light).replace("ACCENT_DARK", dark),
         "site.js": SITE_JS,

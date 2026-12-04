@@ -15,7 +15,7 @@ import posixpath
 import re
 from typing import Any
 
-from app.launch.site import public_endpoint
+from app.launch.site import public_endpoint, supabase_function
 
 WEB_DIR = "web/"
 APP_DIR = "app/"
@@ -31,14 +31,18 @@ class AppRejected(Exception):
     pass
 
 
-def app_open_endpoint(api_base: str, site_key: str) -> str:
+def app_open_endpoint(api_base: str, site_key: str, api_key: str = "") -> str:
+    """Where the app's counter sends opens: the ACOS server, or (with a Supabase key) the database function."""
+    if api_key:
+        return supabase_function(api_base, "app_open")
     return public_endpoint(api_base, site_key) + "/app-open"
 
 
-def app_csp(api_base: str, site_key: str) -> str:
+def app_csp(api_base: str, site_key: str, api_key: str = "") -> str:
     return ("default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; "
             "font-src 'self' data:; media-src 'self' data: blob:; "
-            f"connect-src 'self' {app_open_endpoint(api_base, site_key)}; worker-src 'self'; manifest-src 'self'; "
+            f"connect-src 'self' {app_open_endpoint(api_base, site_key, api_key)}; worker-src 'self'; "
+            "manifest-src 'self'; "
             "object-src 'none'; frame-src 'none'; form-action 'self'; base-uri 'none'")
 
 
@@ -72,6 +76,7 @@ APP_JS = """// Added by ACOS: counts app opens anonymously for the owner. No coo
   "use strict";
   if (navigator.globalPrivacyControl === true || navigator.doNotTrack === "1") return;
   var endpoint = ENDPOINT;
+  var supabase = SUPABASE;  // {key, site} when opens go to a Supabase database function instead of an ACOS server
   function clean(value) {
     return String(value || "").toLowerCase().replace(/[^a-z0-9._-]/g, "").slice(0, 60);
   }
@@ -83,17 +88,22 @@ APP_JS = """// Added by ACOS: counts app opens anonymously for the owner. No coo
       if (host && host !== window.location.hostname) source = clean(host);
     } catch (e) { /* ignore a malformed referrer */ }
   }
-  var body = JSON.stringify({ source: source || "direct", path: window.location.pathname.slice(0, 200) });
+  var visit = { source: source || "direct", path: window.location.pathname.slice(0, 200) };
   try {
-    if (!(navigator.sendBeacon && navigator.sendBeacon(endpoint, body))) {
-      fetch(endpoint, { method: "POST", body: body, keepalive: true }).catch(function () {});
+    if (supabase) {
+      visit.site_key = supabase.site;
+      var headers = { "Content-Type": "application/json", apikey: supabase.key };
+      if (/^eyJ/.test(supabase.key)) headers.Authorization = "Bearer " + supabase.key;
+      fetch(endpoint, { method: "POST", headers: headers, body: JSON.stringify(visit) }).catch(function () {});
+    } else if (!(navigator.sendBeacon && navigator.sendBeacon(endpoint, JSON.stringify(visit)))) {
+      fetch(endpoint, { method: "POST", body: JSON.stringify(visit), keepalive: true }).catch(function () {});
     }
   } catch (e) { /* counting is best effort */ }
 })();
 """
 
 
-def build_app_files(sources: dict[str, str], *, api_base: str, site_key: str) -> dict[str, str]:
+def build_app_files(sources: dict[str, str], *, api_base: str, site_key: str, api_key: str = "") -> dict[str, str]:
     """Map web/<path> files to app/<path> in the site repository, securing every HTML page."""
     files = {path: text for path, text in sources.items() if publishable(path)}
     if "web/index.html" not in files:
@@ -103,7 +113,7 @@ def build_app_files(sources: dict[str, str], *, api_base: str, site_key: str) ->
     size = sum(len(t.encode()) for t in files.values())
     if size > MAX_APP_BYTES:
         raise AppRejected(f"The app is {size} bytes; the limit is {MAX_APP_BYTES}.")
-    csp = app_csp(api_base, site_key)
+    csp = app_csp(api_base, site_key, api_key)
     out: dict[str, str] = {}
     for path, text in files.items():
         rel = posixpath.normpath(path[len(WEB_DIR):])
@@ -112,7 +122,9 @@ def build_app_files(sources: dict[str, str], *, api_base: str, site_key: str) ->
         if rel.lower().endswith(".html"):
             text = secure_html(text, "../" * rel.count("/"), csp)
         out[APP_DIR + rel] = text
-    out[APP_DIR + BEACON] = APP_JS.replace("ENDPOINT", json.dumps(app_open_endpoint(api_base, site_key)))
+    supabase = {"key": api_key, "site": site_key} if api_key else None
+    out[APP_DIR + BEACON] = (APP_JS.replace("ENDPOINT", json.dumps(app_open_endpoint(api_base, site_key, api_key)))
+                             .replace("SUPABASE", json.dumps(supabase).replace("<", "\\u003c")))
     return out
 
 

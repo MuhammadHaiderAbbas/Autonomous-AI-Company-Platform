@@ -3,6 +3,7 @@ import { useCompanyEvents } from "../lib/events";
 import { ago, isSimulated, stripSim } from "../lib/format";
 import type { AuditEvent } from "../lib/types";
 import { SimBadge, cx } from "./ui";
+import { SERVERLESS } from "../lib/supabase";
 
 const ICONS = { agent: Bot, user: User, system: Settings2 };
 const TONE: Record<string, string> = {
@@ -43,7 +44,7 @@ export default function ActivityFeed({ companyId, limit = 25, maxHeight = "max-h
     <div>
       <div className="mb-2 flex items-center gap-2 text-xs text-slate-500">
         <span className={cx("size-2 rounded-full", connected ? "animate-pulse bg-emerald-400" : "bg-slate-600")} />
-        {connected ? "Live" : "Reconnecting…"}
+        {connected ? (SERVERLESS ? "Synced" : "Live") : "Reconnecting…"}
       </div>
       {events.length === 0 ? (
         <p className="py-6 text-center text-sm text-slate-500">No activity yet.</p>

@@ -41,7 +41,7 @@
       </p>
       <div class="actions">
         <a class="btn" href="app/">Open the dashboard</a>
-        <a class="btn btn-quiet" href="https://github.com/MuhammadHaiderAbbas/Autonomous-AI-Company-Platform/blob/main/docs/DEPLOY.md">Deploy your own server</a>
+        <a class="btn btn-quiet" href="#run">Run your own</a>
       </div>
       <figure class="shot">
         <img src="screenshots/company.png" alt="The ACOS company overview: the founding team, the current stage, spending against the budget and the live activity feed." width="1440" height="1000">
@@ -132,24 +132,26 @@
 
     <section id="run" class="wrap section">
       <h2>Run your own</h2>
-      <p class="section-lede">This page and the dashboard are static files. Your companies live on an ACOS server
-        that you deploy, and the dashboard connects to it from your browser.</p>
+      <p class="section-lede">This page and the dashboard are static files. Your companies live in your own
+        database, and the agents run either without a server or on one you deploy.</p>
       <ol class="steps">
         <li>
-          <h3>Deploy the server</h3>
-          <p>Use the Render blueprint in the repository, with a free Neon PostgreSQL database. The
+          <h3>Without a server</h3>
+          <p>Keep the data in a free Supabase project and let GitHub Actions run the agents. The
+            <a href="https://github.com/MuhammadHaiderAbbas/Autonomous-AI-Company-Platform/blob/main/docs/SERVERLESS.md">serverless guide</a>
+            takes about 20 minutes: a few SQL statements and some repository settings.</p>
+        </li>
+        <li>
+          <h3>Or on a server</h3>
+          <p>For agents that never pause, use the Render blueprint with a free Neon database, or Docker Compose on a
+            small VPS. The
             <a href="https://github.com/MuhammadHaiderAbbas/Autonomous-AI-Company-Platform/blob/main/docs/DEPLOY.md">deployment guide</a>
-            walks through it. Docker Compose works too.</p>
+            walks through it.</p>
         </li>
         <li>
-          <h3>Allow this dashboard</h3>
-          <p>Set <code>CORS_ORIGINS</code> on the server to <code>https://muhammadhaiderabbas.github.io</code> so the
-            browser may call it from this site.</p>
-        </li>
-        <li>
-          <h3>Connect and sign in</h3>
-          <p>Open the dashboard, enter your server's address and create the owner account. The address is remembered
-            in that browser.</p>
+          <h3>Sign in</h3>
+          <p>Open the dashboard and create the owner account. Without a server you sign in with Supabase and enter
+            your registration code once; with a server, you enter its address first.</p>
         </li>
       </ol>
       <div class="actions">
@@ -161,7 +163,7 @@
 
   <footer class="foot">
     <div class="wrap foot-row">
-      <span>ACOS, the Autonomous Company Operating System. Version 0.4.0.</span>
+      <span>ACOS, the Autonomous Company Operating System. Version 0.5.0.</span>
       <a href="https://github.com/MuhammadHaiderAbbas/Autonomous-AI-Company-Platform">Source on GitHub</a>
     </div>
   </footer>

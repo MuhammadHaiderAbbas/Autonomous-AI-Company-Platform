@@ -43,14 +43,24 @@ LOCAL_HOSTS = ("localhost", "127.0.0.1", "0.0.0.0", "::1")
 def _warnings(launch: Launch) -> list[str]:
     host = urlsplit(launch.api_base).hostname or ""
     if host in LOCAL_HOSTS or host.endswith(".local") or urlsplit(launch.api_base).scheme != "https":
+        setting = ("SUPABASE_URL to your Supabase project's HTTPS address" if launch.api_key
+                   else "PUBLIC_URL to this instance's public HTTPS address")
         return [f"The landing page sends signups to {launch.api_base}, which people on the internet cannot reach "
-                "(or is not HTTPS). Set PUBLIC_URL to this instance's public HTTPS address before launching for "
-                "real; the waitlist form will not work otherwise."]
+                f"(or is not HTTPS). Set {setting} before launching for real; the waitlist form will not work "
+                "otherwise."]
     return []
 
 
 def _api_base(request: Request) -> str:
-    return (get_settings().public_url or str(request.base_url)).rstrip("/")
+    """Where published pages send signups and counts: Supabase in serverless mode, else this server."""
+    settings = get_settings()
+    return (settings.supabase_url or settings.public_url or str(request.base_url)).rstrip("/")
+
+
+def _api_key() -> str:
+    """The public key pages send to Supabase in serverless mode (empty when they call this server)."""
+    settings = get_settings()
+    return settings.supabase_publishable_key if settings.supabase_url else ""
 
 
 async def _out(session: AsyncSession, rows: list[Launch]) -> list[LaunchOut]:
@@ -89,7 +99,8 @@ async def start_launch(body: LaunchCreate, request: Request, ctx: CompanyContext
     api_base = _api_base(request)
     launch = await launch_ops.start_launch(
         s, await _company(ctx), ctx.user_id, product=product, contact_email=str(body.contact_email),
-        api_base=api_base, repo_name_=body.repo_name, repo_owner=body.repo_owner, signup_goal=body.signup_goal)
+        api_base=api_base, repo_name_=body.repo_name, repo_owner=body.repo_owner, signup_goal=body.signup_goal,
+        api_key=_api_key())
     await s.commit()
     await s.refresh(launch)
     return (await _out(s, [launch]))[0]
@@ -127,7 +138,7 @@ async def revise(launch_id: uuid.UUID, body: RevisionRequest, request: Request,
     launch = await _get(ctx, launch_id, lock=True)
     if launch.status == "live":
         # Republishing picks up a changed PUBLIC_URL, so a page published with an unreachable address can be fixed.
-        launch.api_base = _api_base(request)
+        launch.api_base, launch.api_key = _api_base(request), _api_key()
     task = await launch_ops.request_revision(ctx.session, await _company(ctx), ctx.user_id, launch, body.note)
     await ctx.session.commit()
     return task
@@ -141,7 +152,8 @@ async def build_app(launch_id: uuid.UUID, body: AppBuildRequest, request: Reques
         raise HTTPException(status.HTTP_409_CONFLICT, "Connect GitHub under Integrations before building the app")
     launch = await _get(ctx, launch_id, lock=True)
     if launch.status == "live":
-        launch.api_base = _api_base(request)  # the app and the republished page count opens at the current address
+        # the app and the republished page count opens at the current address
+        launch.api_base, launch.api_key = _api_base(request), _api_key()
     build = await ship_ops.start_app_build(ctx.session, await _company(ctx), ctx.user_id, launch,
                                            override=body.override, brief=body.brief)
     await ctx.session.commit()
@@ -174,7 +186,7 @@ async def preview(launch_id: uuid.UUID, ctx: CompanyContext = Depends(company_co
     product = await ctx.session.get(Product, launch.product_id)
     page = render_index(launch.landing_copy, product_name=product.name, company_name=ctx.company.name,
                         contact_email=launch.contact_email, api_base=launch.api_base, site_key=launch.site_key,
-                        app_live=launch.app_published_at is not None)
+                        app_live=launch.app_published_at is not None, api_key=launch.api_key)
     light, dark = ACCENTS.get(str(launch.landing_copy.get("accent")), ACCENTS["indigo"])
     css = STYLE_CSS.replace("ACCENT_LIGHT", light).replace("ACCENT_DARK", dark)
     # Inline the stylesheet and drop the script: the preview frame is sandboxed and display only.

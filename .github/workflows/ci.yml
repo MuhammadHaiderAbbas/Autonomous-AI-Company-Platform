@@ -43,6 +43,11 @@ jobs:
       - run: uv sync --frozen
       - run: uv run ruff check .
       - run: uv run pytest -q
+      # Again with the tables in their own schema, as serverless mode keeps them on Supabase (docs/SERVERLESS.md).
+      - name: Tests with the tables in the acos schema
+        run: uv run pytest -q
+        env:
+          TEST_DATABASE_SCHEMA: acos
 
   frontend:
     runs-on: ubuntu-latest

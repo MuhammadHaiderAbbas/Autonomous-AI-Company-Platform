@@ -3,6 +3,7 @@ name: Pages
 # Publishes the ACOS homepage (site/) and the dashboard (frontend/, served at /app/) on GitHub Pages.
 # One-time setup: Settings → Pages → Build and deployment → Source: "GitHub Actions".
 # The dashboard connects to the server in the ACOS_URL repository variable; without it, visitors enter an address.
+# With the SUPABASE_URL and SUPABASE_PUBLISHABLE_KEY variables it runs without a server instead (docs/SERVERLESS.md).
 
 on:
   push:
@@ -39,6 +40,8 @@ jobs:
           VITE_HASH_ROUTER: "true"
           VITE_PAGES: "true"
           VITE_API_URL: ${{ vars.ACOS_URL }}
+          VITE_SUPABASE_URL: ${{ vars.SUPABASE_URL }}
+          VITE_SUPABASE_KEY: ${{ vars.SUPABASE_PUBLISHABLE_KEY }}
         run: |
           npm ci
           npm run build

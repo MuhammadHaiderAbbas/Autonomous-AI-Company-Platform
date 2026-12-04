@@ -1,3 +1,6 @@
+import { ApiError, describe } from "./errors";
+import { cachedGet, SERVERLESS, sendChange } from "./supabase";
+
 const TOKEN_KEY = "acos.token";
 const SERVER_KEY = "acos.server";
 
@@ -45,8 +48,10 @@ const base = () => getServer() + "/api/v1";
 // On GitHub Pages the dashboard shares its web origin with every product app the agents publish there, and those apps
 // run code written by AI. Anything in localStorage or sessionStorage would be readable by them, so that build keeps the
 // sign-in token in memory only: reloading the page signs you out.
+// Serverless mode keeps its Supabase session in memory for the same reason (lib/supabase.ts).
+const MEMORY_ONLY = PAGES_BUILD || SERVERLESS;
 let memoryToken: string | null = null;
-if (PAGES_BUILD) {
+if (MEMORY_ONLY) {
   try {
     localStorage.removeItem(TOKEN_KEY);
   } catch {
@@ -55,7 +60,7 @@ if (PAGES_BUILD) {
 }
 
 export function getToken(): string | null {
-  if (PAGES_BUILD) return memoryToken;
+  if (MEMORY_ONLY) return memoryToken;
   try {
     return localStorage.getItem(TOKEN_KEY);
   } catch {
@@ -65,7 +70,7 @@ export function getToken(): string | null {
 
 export function setToken(token: string | null): void {
   memoryToken = token;
-  if (PAGES_BUILD) return;
+  if (MEMORY_ONLY) return;
   try {
     if (token) localStorage.setItem(TOKEN_KEY, token);
     else localStorage.removeItem(TOKEN_KEY);
@@ -74,26 +79,13 @@ export function setToken(token: string | null): void {
   }
 }
 
-export class ApiError extends Error {
-  constructor(
-    public status: number,
-    message: string,
-  ) {
-    super(message);
-  }
-}
-
-function describe(detail: unknown): string {
-  if (typeof detail === "string") return detail;
-  if (Array.isArray(detail)) {
-    return detail
-      .map((d: { loc?: unknown[]; msg?: string }) => `${(d.loc ?? []).slice(1).join(".")}: ${d.msg ?? ""}`)
-      .join("; ");
-  }
-  return "Request failed";
-}
+export { ApiError, describe };
 
 export async function api<T>(path: string, init: { method?: string; body?: unknown } = {}): Promise<T> {
+  if (SERVERLESS) {
+    const method = init.method ?? "GET";
+    return method === "GET" ? cachedGet<T>(path) : sendChange<T>(method, path, init.body);
+  }
   const headers: Record<string, string> = {};
   const token = getToken();
   if (token) headers.Authorization = `Bearer ${token}`;
@@ -156,10 +148,16 @@ export async function streamEvents(
 
 /** Download a file from the API with the auth header (a plain link cannot send it). */
 export async function download(path: string, filename: string): Promise<void> {
-  const token = getToken();
-  const res = await fetch(base() + path, { headers: token ? { Authorization: `Bearer ${token}` } : {} });
-  if (!res.ok) throw new ApiError(res.status, res.statusText || "Download failed");
-  const url = URL.createObjectURL(await res.blob());
+  let blob: Blob;
+  if (SERVERLESS) {
+    blob = new Blob([await cachedGet<string>(path)], { type: "text/csv" });
+  } else {
+    const token = getToken();
+    const res = await fetch(base() + path, { headers: token ? { Authorization: `Bearer ${token}` } : {} });
+    if (!res.ok) throw new ApiError(res.status, res.statusText || "Download failed");
+    blob = await res.blob();
+  }
+  const url = URL.createObjectURL(blob);
   const a = document.createElement("a");
   a.href = url;
   a.download = filename;

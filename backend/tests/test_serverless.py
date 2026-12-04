@@ -1,0 +1,376 @@
+"""Serverless mode (migration 0005, app/serverless.py): the database functions that published pages and the dashboard
+call through Supabase's API, and the runner that links accounts, carries out the owner's changes, runs the agents
+and caches what the dashboard reads.
+
+The functions are called the way Supabase's API (PostgREST) calls them: in a transaction whose settings carry the
+caller's JWT claims and request headers."""
+
+from __future__ import annotations
+
+import html
+import json
+import random
+import uuid
+
+import pytest
+from sqlalchemy import select, text
+
+from app.config import get_settings
+from app.db import Scope, new_session
+from app.launch.app_site import app_csp, build_app_files
+from app.launch.site import SITE_JS, render_site
+from app.models import DashboardCommand, OwnerClaim, User, WaitlistSignup
+from app.serverless import Runner, code_hash, path_allowed
+from app.set_password import set_password
+from tests.conftest import make_worker
+from tests.test_build import _get
+from tests.test_launch import CONTACT, _live_launch
+from tests.test_ship import _repo_files
+
+SUPABASE_URL = "https://example-ref.supabase.co"
+PUBLISHABLE_KEY = "sb_publishable_test-key"
+CODE = "correct-horse-registration"
+
+
+@pytest.fixture
+def serverless(monkeypatch):
+    settings = get_settings()
+    monkeypatch.setattr(settings, "supabase_url", SUPABASE_URL)
+    monkeypatch.setattr(settings, "supabase_publishable_key", PUBLISHABLE_KEY)
+    monkeypatch.setattr(settings, "registration_code", CODE)
+    return settings
+
+
+async def register(client, email: str | None = None) -> dict[str, str]:
+    email = email or f"owner-{uuid.uuid4().hex[:10]}@example.com"
+    r = await client.post("/auth/register", json={"email": email, "password": "correct horse battery",
+                                                  "registration_code": CODE})
+    assert r.status_code == 201, r.text
+    return {"Authorization": f"Bearer {r.json()['access_token']}"}
+
+
+def _ip() -> str:
+    return f"198.51.{random.randint(0, 255)}.{random.randint(1, 254)}"
+
+
+async def rpc(name: str, body, *, auth: dict | None = None, ip: str | None = None) -> dict:
+    """Call public.<name>(jsonb) as Supabase's API would, for an anonymous or a signed-in caller."""
+    claims = {"role": "anon"} if auth is None else {"role": "authenticated", **auth}
+    async with new_session() as session:
+        await session.execute(
+            text("SELECT set_config('request.jwt.claims', :claims, true), "
+                 "set_config('request.headers', :headers, true)"),
+            {"claims": json.dumps(claims), "headers": json.dumps({"x-forwarded-for": f"{ip or _ip()}, 10.0.0.1"})})
+        result = (await session.execute(text(f"SELECT public.{name}(CAST(:body AS jsonb))"),
+                                        {"body": body if isinstance(body, str) else json.dumps(body)})).scalar_one()
+        await session.commit()
+    return result
+
+
+def _account() -> dict:
+    return {"sub": str(uuid.uuid4()), "email": f"owner-{uuid.uuid4().hex[:8]}@example.com"}
+
+
+def _runner(**kwargs) -> Runner:
+    return Runner(worker=kwargs.pop("worker", None) or make_worker(), **kwargs)
+
+
+async def _linked_account() -> dict:
+    account = _account()
+    assert (await rpc("acos_dashboard_claim", {"code": CODE}, auth=account)) == {"ok": True, "linked": False}
+    await _runner().process_claims()
+    assert (await rpc("acos_dashboard_session", {}, auth=account))["linked"] is True
+    return account
+
+
+async def _get_cached(account: dict, path: str) -> dict:
+    return await rpc("acos_dashboard_get", {"path": path}, auth=account)
+
+
+# --- pages ------------------------------------------------------------------------------------------------------
+
+
+def test_pages_and_apps_call_supabase_when_they_have_a_key():
+    copy = {"headline": "H", "page_title": "T", "accent": "teal"}
+    files = render_site(copy, product_name="Uptime Pal", company_name="Northwind", contact_email=CONTACT,
+                        api_base=SUPABASE_URL, site_key="k" * 32, api_key=PUBLISHABLE_KEY)
+    index = files["index.html"]
+    assert f'data-endpoint="{SUPABASE_URL}" data-key="{PUBLISHABLE_KEY}" data-site="{"k" * 32}"' in index
+    assert f"connect-src {SUPABASE_URL};" in index
+    assert "/rest/v1/rpc/acos_public_" in SITE_JS and "apikey: apiKey" in SITE_JS
+
+    app = build_app_files({"web/index.html": "<!doctype html><h1>App</h1>"}, api_base=SUPABASE_URL,
+                          site_key="k" * 32, api_key=PUBLISHABLE_KEY)
+    csp = app_csp(SUPABASE_URL, "k" * 32, PUBLISHABLE_KEY)
+    assert f"connect-src 'self' {SUPABASE_URL}/rest/v1/rpc/acos_public_app_open;" in csp
+    assert html.escape(csp, quote=True) in app["app/index.html"]
+    beacon = app["app/acos-app.js"]
+    assert json.dumps(f"{SUPABASE_URL}/rest/v1/rpc/acos_public_app_open") in beacon
+    assert json.dumps({"key": PUBLISHABLE_KEY, "site": "k" * 32}) in beacon
+    # Without a key nothing changes: the server's public endpoints, no Supabase settings.
+    server = build_app_files({"web/index.html": "<h1>App</h1>"}, api_base="https://acos.example.com",
+                             site_key="k" * 32)
+    assert "var supabase = null;" in server["app/acos-app.js"]
+    assert "https://acos.example.com/api/v1/public/sites/" + "k" * 32 + "/app-open" in server["app/acos-app.js"]
+
+
+@pytest.mark.parametrize("path, allowed", [
+    ("/companies", True), ("/auth/me", True), ("/companies/x/launches/y/metrics?days=30", True),
+    ("/auth/login", False), ("/auth/register", False), ("/public/sites/abc/signup", False), ("/health", False),
+    ("/companies/x/events?after_id=0", False), ("/companies/../auth/login", False), ("//evil.example", False),
+    ("companies", False), ("/companies/<script>", False), ("/" + "a" * 500, False),
+])
+async def test_path_rules_match_in_the_runner_and_the_database(path, allowed):
+    assert path_allowed(path) is allowed
+    async with new_session() as session:
+        assert (await session.execute(text("SELECT acos_dashboard_path_ok(:p)"), {"p": path})).scalar_one() is allowed
+
+
+async def test_landing_page_signups_and_visits_through_supabase(client, fake_github, serverless):
+    owner = await register(client)
+    cid, launch = await _live_launch(client, owner)
+    assert launch["api_base"] == SUPABASE_URL
+    page = _repo_files(fake_github, launch["repo_full_name"])["index.html"]
+    assert f'data-key="{PUBLISHABLE_KEY}" data-site="{launch["site_key"]}"' in page
+    key = launch["site_key"]
+
+    ok = {"ok": True}
+    body = {"site_key": key, "email": " Ada@Example.COM ", "message": "  Need this ", "source": "WWW.News.Example.com",
+            "consent": True, "website": ""}
+    assert await rpc("acos_public_signup", body) == ok
+    assert await rpc("acos_public_signup", {**body, "message": "again"}) == ok  # same answer for a repeat
+    assert await rpc("acos_public_signup", {**body, "email": "bot@example.com", "website": "x"}) == ok  # honeypot
+    assert await rpc("acos_public_signup", {**body, "email": "no-at-sign"}) == {
+        "ok": False, "status": 422, "error": "Invalid email"}
+    assert (await rpc("acos_public_signup", {**body, "email": 5, "message": ["x"]}))["error"] == \
+        "Invalid email, message"
+    assert (await rpc("acos_public_signup", {**body, "message": "m" * 1001}))["status"] == 422
+    assert (await rpc("acos_public_signup", {**body, "consent": False}))["error"] == \
+        "Consent is required to join the waitlist"
+    assert (await rpc("acos_public_signup", {**body, "site_key": "short"}))["status"] == 404
+    assert (await rpc("acos_public_signup", {**body, "site_key": "x" * 32}))["status"] == 404
+    assert (await rpc("acos_public_signup", {**body, "message": "m" * 900, "website": "w" * 9000}))["status"] == 413
+    assert (await rpc("acos_public_signup", "[1, 2]"))["status"] == 400
+
+    async with new_session(Scope(system=True)) as s:
+        rows = (await s.execute(select(WaitlistSignup).where(WaitlistSignup.launch_id == uuid.UUID(launch["id"]))
+                                )).scalars().all()
+    assert [(r.email, r.message, r.source) for r in rows] == [("ada@example.com", "Need this", "news.example.com")]
+    assert "may email me about" in rows[0].consent_text
+
+    for source in ("hn", "hn", "direct"):
+        assert await rpc("acos_public_visit", {"site_key": key, "source": source, "path": "/"}) == ok
+    assert (await rpc("acos_public_visit", {"site_key": key, "source": 7}))["status"] == 422
+    metrics = await _get(client, owner, f"/companies/{cid}/launches/{launch['id']}/metrics")
+    assert metrics["visits"] == 3 and metrics["signups"] == 1
+    # The app is not published, so it has nowhere to count opens yet.
+    assert (await rpc("acos_public_app_open", {"site_key": key}))["status"] == 404
+
+    # One address may join only a few times in ten minutes.
+    ip = _ip()
+    for i in range(5):
+        assert await rpc("acos_public_signup", {**body, "email": f"p{i}@example.com"}, ip=ip) == ok
+    limited = await rpc("acos_public_signup", {**body, "email": "p6@example.com"}, ip=ip)
+    assert limited["status"] == 429 and 1 < limited["retry_after"] <= 601
+
+    # A closed waitlist turns signups and visits away; a published app keeps counting opens.
+    assert (await client.post(f"/companies/{cid}/launches/{launch['id']}/cancel", headers=owner)).status_code == 200
+    assert (await rpc("acos_public_signup", {**body, "email": "late@example.com"}))["status"] == 410
+    assert (await rpc("acos_public_visit", {"site_key": key}))["status"] == 410
+    async with new_session(Scope(system=True)) as s:
+        await s.execute(text("UPDATE launches SET app_published_at = now() WHERE id = :id"), {"id": launch["id"]})
+        await s.commit()
+    assert await rpc("acos_public_app_open", {"site_key": key, "source": "Newsletter"}) == ok
+    metrics = await _get(client, owner, f"/companies/{cid}/launches/{launch['id']}/metrics")
+    assert metrics["app_opens"] == 1 and metrics["app_sources"][0]["source"] == "newsletter"
+
+
+async def test_a_day_counts_at_most_forty_sources(client, fake_github, serverless):
+    owner = await register(client)
+    cid, launch = await _live_launch(client, owner)
+    for i in range(42):
+        await rpc("acos_public_visit", {"site_key": launch["site_key"], "source": f"site{i}"})
+    metrics = await _get(client, owner, f"/companies/{cid}/launches/{launch['id']}/metrics")
+    sources = {s["source"]: s["visits"] for s in metrics["by_source"]}
+    assert len(sources) == 41 and sources["other"] == 2 and metrics["visits"] == 42
+
+
+# --- the dashboard ----------------------------------------------------------------------------------------------
+
+
+async def test_accounts_are_linked_only_with_the_registration_code(serverless):
+    account = _account()
+    assert await rpc("acos_dashboard_session", {}) == {"ok": False, "status": 401, "error": "Sign in first"}
+    session = await rpc("acos_dashboard_session", {}, auth=account)
+    assert session["linked"] is False and session["claim"] is None and session["email"] == account["email"]
+    assert (await rpc("acos_dashboard_get", {"path": "/companies"}, auth=account))["status"] == 401
+    assert (await rpc("acos_dashboard_claim", {"code": " "}, auth=account))["status"] == 422
+
+    await rpc("acos_dashboard_claim", {"code": "wrong"}, auth=account)
+    assert (await rpc("acos_dashboard_session", {}, auth=account))["claim"]["status"] == "pending"
+    assert await _runner().process_claims() >= 1
+    claim = (await rpc("acos_dashboard_session", {}, auth=account))["claim"]
+    assert claim["status"] == "rejected" and claim["error"] == "That registration code is not right."
+
+    await rpc("acos_dashboard_claim", {"code": f"  {CODE} "}, auth=account)
+    await _runner().process_claims()
+    session = await rpc("acos_dashboard_session", {}, auth=account)
+    assert session["linked"] is True and session["claim"]["status"] == "linked"
+    assert await rpc("acos_dashboard_claim", {"code": "anything"}, auth=account) == {"ok": True, "linked": True}
+    async with new_session(Scope(system=True)) as s:
+        user = (await s.execute(select(User).where(User.auth_id == uuid.UUID(account["sub"])))).scalar_one()
+        assert user.email == account["email"]
+        claims = (await s.execute(select(OwnerClaim).where(OwnerClaim.auth_id == user.auth_id)
+                                  .order_by(OwnerClaim.created_at))).scalars().all()
+    assert all(c.code_hash != CODE and len(c.code_hash) == 64 for c in claims)
+    assert code_hash(f" {CODE}") == claims[-1].code_hash
+
+    # Guessing is slow: five tries an hour per account.
+    guesser = _account()
+    for _ in range(5):
+        assert (await rpc("acos_dashboard_claim", {"code": "guess"}, auth=guesser))["ok"] is True
+    assert (await rpc("acos_dashboard_claim", {"code": CODE}, auth=guesser))["status"] == 429
+
+
+async def test_an_existing_account_is_linked_by_email(client, serverless):
+    email = f"owner-{uuid.uuid4().hex[:8]}@example.com"
+    headers = await register(client, email)
+    account = {"sub": str(uuid.uuid4()), "email": email.upper()}
+    await rpc("acos_dashboard_claim", {"code": CODE}, auth=account)
+    await _runner().process_claims()
+    me = await _get(client, headers, "/auth/me")
+    async with new_session(Scope(system=True)) as s:
+        user = (await s.execute(select(User).where(User.auth_id == uuid.UUID(account["sub"])))).scalar_one()
+    assert str(user.id) == me["id"]
+    # A second sign-in cannot take over an account that is already linked.
+    other = {"sub": str(uuid.uuid4()), "email": email}
+    await rpc("acos_dashboard_claim", {"code": CODE}, auth=other)
+    await _runner().process_claims()
+    claim = (await rpc("acos_dashboard_session", {}, auth=other))["claim"]
+    assert claim["status"] == "rejected" and "already linked" in claim["error"]
+
+
+async def test_a_linked_account_can_be_given_a_password_for_a_server(client, serverless):
+    """Moving to a server: the owner linked through Supabase Auth sets an ACOS password and signs in with it."""
+    account = _account()
+    await rpc("acos_dashboard_claim", {"code": CODE}, auth=account)
+    await _runner().process_claims()
+    login = {"email": account["email"], "password": "a new server password"}
+    assert (await client.post("/auth/login", json=login)).status_code == 401
+    assert await set_password(account["email"].upper(), login["password"])
+    r = await client.post("/auth/login", json=login)
+    assert r.status_code == 200, r.text
+    assert not await set_password("nobody@example.com", "whatever-password")
+
+
+async def test_the_dashboard_reads_the_cache_and_sends_changes_through_the_runner(serverless):
+    account = await _linked_account()
+    assert await _get_cached(account, "/companies") in (
+        {"ok": True, "pending": True},
+        # an earlier test's runner may have warmed it already
+        {**(await _get_cached(account, "/companies")), "pending": False})
+    runner = _runner()
+    await runner.refresh_cache()
+    cached = await _get_cached(account, "/companies")
+    assert cached["pending"] is False and cached["status"] == 200 and json.loads(cached["body"]) == []
+    assert cached["content_type"] == "application/json" and cached["refreshed_at"]
+    me = await _get_cached(account, "/auth/me")  # read ahead of time without being asked for
+    assert json.loads(me["body"])["email"] == account["email"]
+
+    sent = await rpc("acos_dashboard_send", {"method": "post", "path": "/companies",
+                                             "body": {"name": "Serverless Co", "ai_budget_limit": "5"}}, auth=account)
+    assert sent["ok"] is True
+    pending = await rpc("acos_dashboard_result", {"id": sent["id"]}, auth=account)
+    assert pending == {"ok": True, "done": False, "status": None, "body": None}
+    assert await runner.process_commands() == 1
+    # Carried out, but reported done only once the dashboard's cache shows the change.
+    assert (await rpc("acos_dashboard_result", {"id": sent["id"]}, auth=account))["done"] is False
+    await runner.refresh_cache()
+    result = await rpc("acos_dashboard_result", {"id": sent["id"]}, auth=account)
+    assert result["done"] is True and result["status"] == 201
+    company = json.loads(result["body"])
+    async with new_session(Scope(system=True)) as s:
+        assert (await s.get(DashboardCommand, uuid.UUID(sent["id"]))).body is None  # not kept after use
+
+    await runner.refresh_cache()
+    assert [c["name"] for c in json.loads((await _get_cached(account, "/companies"))["body"])] == ["Serverless Co"]
+    overview = await _get_cached(account, f"/companies/{company['id']}/overview")
+    assert overview["status"] == 200
+    # Paths the owner asked for are kept fresh too, including ones that fail.
+    assert (await _get_cached(account, "/companies/not-a-uuid"))["pending"] is True
+    await runner.refresh_cache()
+    assert (await _get_cached(account, "/companies/not-a-uuid"))["status"] == 422
+
+    # Errors come back as the API's own answer.
+    bad = await rpc("acos_dashboard_send", {"method": "PATCH", "path": f"/companies/{company['id']}",
+                                            "body": {"name": "x"}}, auth=account)
+    await runner.process_commands()
+    assert (await rpc("acos_dashboard_result", {"id": bad["id"]}, auth=account))["status"] == 422
+
+    # Only API paths, only changes, only your own results.
+    for body in ({"method": "GET", "path": "/companies"}, {"method": "POST", "path": "/auth/register"},
+                 {"method": "POST", "path": "/companies/../auth/login"}, {"method": "POST"}):
+        assert (await rpc("acos_dashboard_send", body, auth=account))["status"] == 400
+    assert (await rpc("acos_dashboard_get", {"path": "/public/sites/x/signup"}, auth=account))["status"] == 400
+    assert (await rpc("acos_dashboard_send", {"method": "POST", "path": "/companies", "body": "x" * 70000},
+                      auth=account))["status"] == 413
+    stranger = await _linked_account()
+    assert (await rpc("acos_dashboard_result", {"id": sent["id"]}, auth=stranger))["status"] == 404
+    await runner.refresh_cache()
+    assert json.loads((await _get_cached(stranger, "/companies"))["body"]) == []
+    assert (await rpc("acos_dashboard_result", {"id": "nope"}, auth=account))["status"] == 404
+
+
+async def test_waking_the_runner_is_debounced(serverless):
+    async with new_session() as s:
+        await s.execute(text("CREATE SCHEMA acos_ops"))
+        await s.execute(text("CREATE TABLE acos_ops.calls (at TIMESTAMPTZ DEFAULT now())"))
+        await s.execute(text("CREATE FUNCTION acos_ops.dispatch() RETURNS void LANGUAGE sql AS "
+                             "'INSERT INTO acos_ops.calls DEFAULT VALUES'"))
+        await s.execute(text("UPDATE runner_state SET heartbeat_at = NULL, woken_at = NULL, started_at = NULL"))
+        await s.commit()
+    try:
+        account = await _linked_account()  # claiming wakes the runner
+
+        async def calls() -> int:
+            async with new_session() as s:
+                return (await s.execute(text("SELECT count(*) FROM acos_ops.calls"))).scalar_one()
+
+        assert await calls() == 1
+        assert await rpc("acos_dashboard_wake", {}, auth=account) == {"ok": True, "woken": False}  # just started
+        async with new_session() as s:  # the run started and is reporting in
+            await s.execute(text("UPDATE runner_state SET started_at = now(), heartbeat_at = now()"))
+            await s.commit()
+        assert (await rpc("acos_dashboard_wake", {}, auth=account))["woken"] is False
+        async with new_session() as s:  # ... and finished
+            await s.execute(text("UPDATE runner_state SET heartbeat_at = NULL"))
+            await s.commit()
+        assert (await rpc("acos_dashboard_wake", {}, auth=account))["woken"] is True
+        assert await calls() == 2
+        assert (await rpc("acos_dashboard_wake", {}))["status"] == 401
+    finally:
+        async with new_session() as s:
+            await s.execute(text("DROP SCHEMA acos_ops CASCADE"))
+            await s.execute(text("UPDATE runner_state SET heartbeat_at = NULL, woken_at = NULL, started_at = NULL"))
+            await s.commit()
+
+
+async def test_a_run_carries_out_changes_runs_the_agents_and_reports_in(serverless):
+    account = await _linked_account()
+    sent = await rpc("acos_dashboard_send", {"method": "POST", "path": "/companies",
+                                             "body": {"name": "Runner Co", "ai_budget_limit": "5"}}, auth=account)
+    runner = _runner(budget=60, linger=0, poll=0.05, run_url="https://github.com/o/r/actions/runs/1")
+    await runner.run()
+    company = json.loads((await rpc("acos_dashboard_result", {"id": sent["id"]}, auth=account))["body"])
+
+    start = await rpc("acos_dashboard_send", {"method": "POST", "path": f"/companies/{company['id']}/start",
+                                              "body": {}}, auth=account)
+    stats = await runner.run()
+    assert (await rpc("acos_dashboard_result", {"id": start["id"]}, auth=account))["status"] == 200
+    assert stats["tasks"] >= 7 and runner.more_work is False
+    overview = json.loads((await _get_cached(account, f"/companies/{company['id']}/overview"))["body"])
+    assert overview["tasks"].get("succeeded", 0) >= 7 and overview["latest_product"]
+    session = await rpc("acos_dashboard_session", {}, auth=account)
+    runner_state = session["runner"]
+    assert runner_state["heartbeat_at"] is None and runner_state["finished_at"]
+    assert runner_state["run_url"] == "https://github.com/o/r/actions/runs/1"

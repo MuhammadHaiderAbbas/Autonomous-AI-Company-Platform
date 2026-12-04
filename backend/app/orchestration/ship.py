@@ -253,12 +253,14 @@ async def app_publish(ctx: TaskContext) -> Finalizer:
                 raise TaskFailure(f"{entry['path']} is not a text file; the app can publish only text files.")
             sources[entry["path"]] = text
         try:
-            app_files = build_app_files(sources, api_base=launch.api_base, site_key=launch.site_key)
+            app_files = build_app_files(sources, api_base=launch.api_base, site_key=launch.site_key,
+                                        api_key=launch.api_key)
         except AppRejected as exc:
             raise TaskFailure(f"{exc} Ask for changes to the app, then publish again.") from exc
         site_files = render_site(launch.landing_copy, product_name=product.name, company_name=ctx.company.name,
                                  contact_email=launch.contact_email, api_base=launch.api_base,
-                                 site_key=launch.site_key, site_url=launch.site_url, app_live=True)
+                                 site_key=launch.site_key, site_url=launch.site_url, app_live=True,
+                                 api_key=launch.api_key)
         site_repo = launch.repo_full_name
         branch = (await gh.get_repo(site_repo)).get("default_branch") or "main"
         head = await gh.branch_sha(site_repo, branch)

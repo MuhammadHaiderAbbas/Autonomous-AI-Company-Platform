@@ -1,4 +1,4 @@
-# ACOS architecture (v0.4.0)
+# ACOS architecture (v0.5.0)
 
 ## Components
 
@@ -23,7 +23,8 @@
 ```
 
 In the single-service deployment (root `Dockerfile`) the API also serves the built dashboard (`STATIC_DIR`) and runs
-the worker in-process (`RUN_WORKER_IN_API=true`).
+the worker in-process (`RUN_WORKER_IN_API=true`). [Serverless mode](#serverless-mode) runs the same code with no
+server at all.
 
 - **API** (`backend/app/api`): owner authentication, companies, the workspace (agents, tasks, research, decisions,
   products, approvals, audit), finance, and a server-sent-event stream of the audit log.
@@ -255,6 +256,67 @@ owner: Build the app ─► build.plan ─► code.implement ─► CI ─► co
   website's dashboard. That is why apps cannot reach any server but the counter, and why the dashboard on Pages keeps
   its token in memory instead of `localStorage`.
 
+## Serverless mode
+
+Serverless mode ([SERVERLESS.md](SERVERLESS.md)) runs ACOS with nothing listening on a port:
+- the database is Supabase's PostgreSQL;
+- the agents run in GitHub Actions;
+- the dashboard and published pages call Supabase's API.
+
+The API and the worker are unchanged; they run inside a short-lived process instead of a server.
+
+```
+ Dashboard (GitHub Pages) ──► Supabase Auth (owner sign-in)
+        │
+        └──► public.acos_dashboard_* (SECURITY DEFINER) ──► dashboard_cache   (reads)
+                                                        ──► dashboard_commands (changes)
+                                                        ──► owner_claims       (account linking)
+                                                        ──► acos_wake() ──► acos_ops.dispatch() ──pg_net──► GitHub
+                                                                                         workflow_dispatch
+ Landing pages / apps ──► public.acos_public_* (SECURITY DEFINER) ──► waitlist_signups, page_views, app_opens
+
+ GitHub Actions "Agents" (python -m app.serverless, as acos_app, search_path acos):
+   1. links owner_claims whose code hash matches REGISTRATION_CODE to an ACOS user (users.auth_id)
+   2. carries out dashboard_commands through the FastAPI app in-process (httpx ASGI transport, a JWT minted for
+      that user), so every change goes through the same validation, RLS scope and audit log as on a server
+   3. runs due tasks with the normal Worker
+   4. refreshes dashboard_cache: for each linked user, a set of warm paths plus every path the dashboard asked for
+      in the last seven days, by calling the same API in-process
+   5. repeats while tasks are due within ten minutes or the owner was active in the last four, up to 20 minutes;
+      then it asks GitHub for another run if work remains
+```
+
+- **Schema.** The tables live in `DATABASE_SCHEMA` (`acos`), which `app.db` puts on the search path of every
+  connection. The schema is owned by the `acos_app` role, which is not a superuser and has no `BYPASSRLS`. Supabase's
+  API serves only `public`, where the nine API functions live; each one has its `search_path` pinned and `EXECUTE`
+  revoked from `PUBLIC`.
+- **Identity.**
+  - The functions read the caller from `request.jwt.claims`, which Supabase's API sets after checking the JWT.
+  - An owner's Supabase account maps to an ACOS user through `users.auth_id`. Only the runner sets that mapping,
+    and only when the SHA-256 of the code typed matches `REGISTRATION_CODE`; the database never sees the code
+    itself.
+  - Dashboard functions then work in that user's RLS scope (`app.user_id`).
+- **Freshness.**
+  - A cached response carries `refreshed_at`. `runner_state` records the runner's heartbeat and its last
+    refresh.
+  - A change counts as done once the runner has refreshed the cache after carrying it out, so the dashboard never
+    shows data from before its own change.
+  - The dashboard reloads its queries whenever `refreshed_at` moves.
+- **Waking the runner.** `acos_wake()` debounces:
+  - nothing while a run's heartbeat is under 45 seconds old;
+  - nothing within three minutes of the last wake, unless a run has started since.
+
+  It calls `acos_ops.dispatch()` when that function exists. That function is created by the project owner, outside
+  ACOS's migrations, and posts GitHub's `workflow_dispatch` through `pg_net` with a token from Supabase Vault.
+- **Public pages.** `acos_public_signup`, `acos_public_visit` and `acos_public_app_open` repeat the checks of the
+  server's public endpoints:
+  - rate limits, kept in the `rate_limits` table, so they are shared by every caller;
+  - an 8 KB cap, validation, the honeypot and consent;
+  - the 40-sources-a-day cap.
+
+  Landing pages and apps built while `SUPABASE_URL` is set post to these functions with the publishable key; the
+  apps' CSP allows only that one address.
+
 ## Threat model
 
 | Threat | Mitigation |
@@ -276,8 +338,12 @@ owner: Build the app ─► build.plan ─► code.implement ─► CI ─► co
 | Visitors are tracked without consent | No cookies or per-visit records; visits are aggregate counters; GPC and Do Not Track are honoured; signups record the exact consent text shown |
 | Agent-written app code (or prompt injection in it) exfiltrates what users type, loads remote code, or attacks other pages on the shared `github.io` origin | Platform-written CSP before the app's markup (own files only; no network except the counter; no inline script, frames, plugins or `<base>`); CI check, CTO review and owner approval before publishing; the dashboard on that origin keeps no token in storage |
 | An app build quietly changes the product's server code or CI | Writes outside `web/` are rejected; `.github/` stays platform-only |
+| Serverless: a stranger signs up to the Supabase project and claims the ACOS owner account | Linking needs the registration code (checked by the runner against a hash, five attempts an hour per account); a linked ACOS user cannot be linked to a second sign-in |
+| Serverless: callers reach ACOS tables through Supabase's API | The tables are in a schema the API does not serve; only nine functions are executable, each validating input and scoping itself with RLS |
+| Serverless: abuse of the wake-up to burn GitHub Actions time | Only linked owners and linking attempts wake the runner, at most once every three minutes; the dispatch token can only start workflows in this repository |
+| Serverless: secrets or data in public run logs | `QUIET_LOGS` hides SQL parameters and task details; secrets live in Actions secrets (masked) and Supabase Vault |
 
-## Known limitations in v0.4
+## Known limitations in v0.5
 
 - **Audit-log immutability depends on the table owner.** The app role owns the tables (it runs migrations), and a
   table owner can drop triggers. For stronger guarantees, run migrations as a separate owner role and give the app
@@ -290,8 +356,16 @@ owner: Build the app ─► build.plan ─► code.implement ─► CI ─► co
 - **The published policy is a meta tag.** GitHub Pages cannot send custom headers, so the CSP is delivered in the
   page. It covers scripts, connections, frames and forms, but not directives that only work as headers (such as
   `frame-ancestors`), so an app page could be framed by another site.
-- **Rate limits are per process.** The public endpoints' limits live in memory, which suits the single-service
-  deployment. Several API instances would each apply their own limits.
+- **Rate limits are per process on a server.** The public endpoints' limits live in memory, which suits the
+  single-service deployment; several API instances would each apply their own limits. (In serverless mode they are
+  kept in the database.)
+- **Serverless mode is slow to react and borrows GitHub Actions.**
+  - A change waits for the runner, which can take minutes to start; while a run is going, it takes seconds.
+  - There is no live event stream; the dashboard polls.
+  - GitHub Actions is meant for development work, so long-term use as a backend may fall outside GitHub's
+    acceptable use, and scheduled workflows pause after 60 days without repository activity.
+  - The pooler connection, a real Actions run and the wake-up with a real token have to be confirmed on the owner's
+    own project (see SERVERLESS.md); the database functions were checked on a live Supabase project.
 - **Launch posts are drafts.** ACOS never posts to social networks or sends email; the owner does, and marks each
   draft posted.
 - **Visit counts are a lower bound** (privacy opt-outs and blocked scripts are not counted) and are not deduplicated

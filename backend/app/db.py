@@ -9,6 +9,7 @@ scope allows, even if application code forgets a ``WHERE company_id = ...`` filt
 
 from __future__ import annotations
 
+import re
 import uuid
 from dataclasses import dataclass
 
@@ -47,12 +48,33 @@ _engine: AsyncEngine | None = None
 _sessionmaker: async_sessionmaker[AsyncSession] | None = None
 
 
+def create_engine_for(url: str, **kwargs) -> AsyncEngine:
+    """An engine for ACOS's database: pooler-safe, in the configured schema, quiet when logs are public."""
+    settings = get_settings()
+    connect_args = {"statement_cache_size": 0} if "prepared_statement_cache_size=0" in url else {}
+    engine = create_async_engine(url, connect_args=connect_args, hide_parameters=settings.quiet_logs, **kwargs)
+    use_schema(engine, settings.database_schema)
+    return engine
+
+
+def use_schema(engine: AsyncEngine, schema: str) -> None:
+    """Put ACOS's tables (and every unqualified name) in ``schema`` on each new connection."""
+    if not schema:
+        return
+    if not re.fullmatch(r"[a-z_][a-z0-9_]{0,62}", schema):
+        raise ValueError("DATABASE_SCHEMA must be a lowercase SQL identifier")
+
+    @event.listens_for(engine.sync_engine, "connect")
+    def _set_search_path(dbapi_connection, _record) -> None:  # noqa: ANN001
+        cursor = dbapi_connection.cursor()
+        cursor.execute(f"SET search_path TO {schema}")
+        cursor.close()
+
+
 def get_engine() -> AsyncEngine:
     global _engine, _sessionmaker
     if _engine is None:
-        url = get_settings().async_database_url
-        connect_args = {"statement_cache_size": 0} if "prepared_statement_cache_size=0" in url else {}
-        _engine = create_async_engine(url, pool_pre_ping=True, connect_args=connect_args)
+        _engine = create_engine_for(get_settings().async_database_url, pool_pre_ping=True)
         _sessionmaker = async_sessionmaker(_engine, expire_on_commit=False)
     return _engine
 

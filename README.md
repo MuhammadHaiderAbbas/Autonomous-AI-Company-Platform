@@ -9,12 +9,12 @@ replies drafted for you to send, and real visit and signup numbers. Once the wai
 watch everything from one dashboard and step in only when they reach the limits you set.
 
 **Website:** <https://muhammadhaiderabbas.github.io/Autonomous-AI-Company-Platform/> (the dashboard is at
-[`/app/`](https://muhammadhaiderabbas.github.io/Autonomous-AI-Company-Platform/app/) and connects to your own ACOS
-server; see [The ACOS website](#the-acos-website-on-github-pages)).
+[`/app/`](https://muhammadhaiderabbas.github.io/Autonomous-AI-Company-Platform/app/). It runs on Supabase and GitHub
+Actions with no server ([serverless mode](docs/SERVERLESS.md)), or connects to your own ACOS server).
 
 ![Company overview](docs/screenshots/company.png)
 
-**Version 0.4.0** adds the ship phase:
+**Version 0.5.0** runs without a server:
 
 - Owner login; multiple companies, each fully isolated from the others.
 - A gateway that works with several AI providers.
@@ -25,11 +25,18 @@ server; see [The ACOS website](#the-acos-website-on-github-pages)).
 - A growth team that publishes a landing page with a waitlist for each built product on GitHub Pages (free), counts
   visits and signups without cookies, and drafts launch posts and replies to waitlist messages for you to edit and
   send yourself.
-- **New:** once the waitlist reaches its goal, coding agents build the product as a browser app through the same pull
+- Once the waitlist reaches its goal, coding agents build the product as a browser app through the same pull
   requests, CI and reviews. With your approval it is published on GitHub Pages under a strict security policy, the
   landing page gets an "Open the app" button, app opens are counted, and an invitation to the waitlist is drafted for
   you to send. Later changes go through the same steps.
-- **New:** this repository's own website: a public ACOS homepage and the dashboard, on GitHub Pages.
+- This repository's own website: a public ACOS homepage and the dashboard, on GitHub Pages.
+- **New: serverless mode.** Run everything on GitHub and Supabase for free, with nothing to host:
+  - the dashboard on GitHub Pages signs in with Supabase Auth;
+  - the data lives in its own schema in your Supabase database;
+  - the agents run in a GitHub Actions workflow that starts on a schedule and when you use the dashboard;
+  - landing pages and apps send signups straight to Supabase.
+
+  See [docs/SERVERLESS.md](docs/SERVERLESS.md). You can move to a server later and keep the same database.
 
 Payments are a later phase (see [Roadmap](#roadmap)).
 
@@ -337,6 +344,19 @@ CI runs all of this, plus a Docker build, on every push.
 
 ## Deploying
 
+### Free, with no server: GitHub + Supabase
+
+[docs/SERVERLESS.md](docs/SERVERLESS.md) runs ACOS entirely on this repository and a Supabase project:
+- the dashboard on GitHub Pages;
+- sign-in with Supabase Auth;
+- the data in an `acos` schema of your database;
+- the agents in the **Agents** workflow ([`.github/workflows/agents.yml`](.github/workflows/agents.yml)), which
+  starts every 20 minutes and whenever you use the dashboard.
+
+Setup is a few SQL statements and some repository secrets and variables, about 20 minutes. Changes in the dashboard
+take seconds to a few minutes, because the agents' runner has to start first. GitHub Actions is meant for
+development work, so treat this as a free way to run ACOS while you try it, then move to a server.
+
 ### Free: Render + Neon, deployed from GitHub
 
 [![Deploy to Render](https://render.com/images/deploy-to-render-button.svg)](https://render.com/deploy?repo=https://github.com/MuhammadHaiderAbbas/Autonomous-AI-Company-Platform)
@@ -353,11 +373,13 @@ free tiers: the service sleeps after about 15 minutes without traffic, which pau
 `main` that changes it:
 
 - `/`: the ACOS homepage ([`site/`](site/)), plain HTML and CSS.
-- `/app/`: the dashboard, built for GitHub Pages. It talks to an ACOS server (the `ACOS_URL` repository variable by
-  default, or one you enter on the sign-in page), so the server must allow the origin
-  `https://<your-user>.github.io` in `CORS_ORIGINS` (the Render blueprint sets it for this repository). Your session
-  token stays in memory only, because product apps are published on the same `github.io` origin; reloading the page
-  signs you out.
+- `/app/`: the dashboard, built for GitHub Pages. Your session token stays in memory only, because product apps are
+  published on the same `github.io` origin; reloading the page signs you out. It connects in one of two ways:
+  - **Serverless mode:** with the repository variables `SUPABASE_URL` and `SUPABASE_PUBLISHABLE_KEY`, it signs in
+    with Supabase and needs no server ([docs/SERVERLESS.md](docs/SERVERLESS.md)).
+  - **Server mode:** otherwise it talks to an ACOS server: the `ACOS_URL` repository variable by default, or one you
+    enter on the sign-in page. That server must allow the origin `https://<your-user>.github.io` in `CORS_ORIGINS`
+    (the Render blueprint sets it for this repository).
 
 **One-time setup:** in the repository's **Settings → Pages**, set **Source** to **GitHub Actions**. With the default
 "Deploy from a branch", GitHub shows this README instead of the website. [docs/DEPLOY.md](docs/DEPLOY.md#7-the-acos-website-on-github-pages)
@@ -366,7 +388,9 @@ has the details.
 ### A small VPS (a few pounds a month)
 
 For agents that never sleep, run `docker compose up` on a small VPS and put a TLS reverse proxy such as Caddy in front
-of port 8080.
+of port 8080. Coming from serverless mode, point it at the same Supabase database with `DATABASE_SCHEMA=acos`, and
+give your account a password with `python -m app.set_password <email>` (see
+[Moving to a server later](docs/SERVERLESS.md#moving-to-a-server-later)).
 
 ### Any other host
 
@@ -424,6 +448,12 @@ of port 8080.
   scripts or files from other servers, no inline scripts, and no network requests except an anonymous open count.
   What people type into an app stays in their browser.
 - Passwords are hashed with Argon2; sessions use signed JWTs.
+- **Serverless mode exposes nine database functions and nothing else.**
+  - The tables sit in a schema that Supabase's API does not serve. They are owned by a plain role, not a superuser
+    and without `BYPASSRLS`.
+  - The dashboard functions need a Supabase sign-in that the agents' runner has linked with the registration code.
+  - The landing-page functions repeat the server's checks: rate limits, size caps, the honeypot, validation and
+    consent.
 
 See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the design, the threat model and the known limitations.
 
@@ -437,12 +467,15 @@ backend/              FastAPI API, worker, orchestration, AI gateway (Python, uv
   app/build/          GitHub client, repository scaffold and CI templates (web.py for apps), change validation
   app/launch/         landing-page template, published-app security (app_site.py), public endpoint guards, metrics
   app/research/       live research sources
+  app/serverless.py   the agents' runner for serverless mode (GitHub Actions + Supabase)
+  app/set_password.py set an owner's password from the command line
   migrations/         Alembic migrations (schema, RLS policies, audit triggers)
-  tests/              isolation, lifecycle, build, launch, ship, gateway and provider tests; fake_github.py
+  tests/              isolation, lifecycle, build, launch, ship, serverless, gateway and provider tests;
+                      fake_github.py and fake_supabase.py
 frontend/             React dashboard (Vite, TypeScript, Tailwind)
 site/                 the ACOS homepage, published with the dashboard by .github/workflows/pages.yml
 deploy/               database init script for Docker
-docs/                 architecture notes, deployment guide and screenshots
+docs/                 architecture notes, deployment guides (DEPLOY.md, SERVERLESS.md) and screenshots
 Dockerfile            single-service image (dashboard + API + worker) for free hosting
 render.yaml           Render blueprint
 ```
@@ -456,7 +489,10 @@ render.yaml           Render blueprint
 3. ~~**Ship the app:** once a waitlist reaches its goal, deploy the product itself (with owner approval) and invite
    the waitlist.~~ Done in v0.4, as browser apps on GitHub Pages. Apps that need a server of their own are a later
    step.
-4. **Revenue:** payment integrations (e.g. Stripe), with revenue recorded only from verified payment events.
-5. **Memory and tools:** vector memory per company, more research sources, per-agent tool permissions.
-6. **Scale:** a separate migration-owner database role, shared rate limits across instances, and multiple workers
+4. ~~**No server:** run on GitHub and Supabase alone.~~ Done in v0.5 ([serverless mode](docs/SERVERLESS.md)).
+5. **A server of its own:** a VPS deployment guide (Docker, Caddy, backups) for agents that run all the time, moving
+   from serverless mode without losing data.
+6. **Revenue:** payment integrations (e.g. Stripe), with revenue recorded only from verified payment events.
+7. **Memory and tools:** vector memory per company, more research sources, per-agent tool permissions.
+8. **Scale:** a separate migration-owner database role, shared rate limits across instances, and multiple workers
    per company.

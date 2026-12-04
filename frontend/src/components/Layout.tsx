@@ -5,6 +5,8 @@ import { useAuth } from "../lib/auth";
 import { useCompanies, usePendingApprovals, useSystemStatus } from "../lib/queries";
 import { Badge, cx } from "./ui";
 import CreateCompanyDialog from "./CreateCompanyDialog";
+import SyncStatus from "./SyncStatus";
+import { SERVERLESS } from "../lib/supabase";
 
 const STATUS_DOT: Record<string, string> = {
   running: "bg-emerald-400",
@@ -59,7 +61,7 @@ export default function Layout() {
         </div>
         <div className="leading-tight">
           <div className="text-sm font-semibold text-slate-50">ACOS</div>
-          <div className="text-[11px] text-slate-500">v0.4.0</div>
+          <div className="text-[11px] text-slate-500">v0.5.0</div>
         </div>
       </div>
       <div className="space-y-0.5">
@@ -90,6 +92,7 @@ export default function Layout() {
           {companies.data?.length === 0 && <p className="px-2.5 text-xs text-slate-500">No companies yet.</p>}
         </div>
       </div>
+      {SERVERLESS && <SyncStatus />}
       <button onClick={signOut} className="flex items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-sm text-slate-400 hover:bg-slate-800/60 hover:text-slate-200">
         <LogOut className="size-4" /> Sign out
       </button>

@@ -452,8 +452,8 @@ async def test_every_company_table_forces_row_level_security():
     async with new_session(Scope(system=True)) as s:
         rows = (await s.execute(text(
             "SELECT c.relname, c.relrowsecurity, c.relforcerowsecurity FROM pg_class c "
-            "JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = 'public' AND c.relkind = 'r'"
+            "JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = current_schema() AND c.relkind = 'r'"
         ))).all()
     unprotected = {r.relname for r in rows if not (r.relrowsecurity and r.relforcerowsecurity)}
-    assert unprotected == {"users", "worker_heartbeats", "alembic_version"}
+    assert unprotected == {"users", "worker_heartbeats", "alembic_version", "runner_state", "rate_limits"}
     assert {"launches", "waitlist_signups", "page_views", "content_drafts", "app_opens"} <= {r.relname for r in rows}

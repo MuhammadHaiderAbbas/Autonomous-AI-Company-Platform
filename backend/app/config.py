@@ -17,6 +17,12 @@ class Settings(BaseSettings):
 
     environment: str = "development"
     database_url: str = "postgresql+asyncpg://acos:acos@localhost:5432/acos"
+    # A dedicated schema for ACOS's tables (e.g. "acos" in a Supabase project shared with other apps). Empty: the
+    # database role's default search path.
+    database_schema: str = ""
+    # Keep SQL parameters and task details out of logs (for runs whose logs are public, such as GitHub Actions in
+    # a public repository).
+    quiet_logs: bool = False
 
     # Auth
     jwt_secret: str = DEFAULT_JWT_SECRET
@@ -69,6 +75,10 @@ class Settings(BaseSettings):
     # The address the internet reaches this instance at (Render sets RENDER_EXTERNAL_URL). Empty: the address the
     # owner's browser used when starting the launch.
     public_url: str = Field(default="", validation_alias=AliasChoices("PUBLIC_URL", "RENDER_EXTERNAL_URL"))
+    # Without an ACOS server: published pages and apps call these Supabase database functions directly instead
+    # (see docs/SERVERLESS.md). Both values are public by design.
+    supabase_url: str = ""
+    supabase_publishable_key: str = ""
     pages_poll_seconds: float = 20
     pages_timeout_minutes: float = 15
 

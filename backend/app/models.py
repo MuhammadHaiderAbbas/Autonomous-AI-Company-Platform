@@ -35,6 +35,8 @@ class User(Base):
     password_hash: Mapped[str] = mapped_column(Text)
     role: Mapped[str] = mapped_column(String(30), server_default="owner")
     is_active: Mapped[bool] = mapped_column(Boolean, server_default="true")
+    # The Supabase Auth account that signs in to the dashboard as this user in serverless mode.
+    auth_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), unique=True)
     created_at: Mapped[datetime] = _created()
 
 
@@ -344,6 +346,7 @@ class Launch(Base):
     site_key: Mapped[str] = mapped_column(String(64))
     contact_email: Mapped[str] = mapped_column(String(255))
     api_base: Mapped[str] = mapped_column(Text)
+    api_key: Mapped[str] = mapped_column(Text, server_default="")
     requested_repo_name: Mapped[str | None] = mapped_column(String(100))
     repo_owner: Mapped[str | None] = mapped_column(String(100))
     repo_full_name: Mapped[str | None] = mapped_column(String(255))
@@ -427,3 +430,61 @@ class ContentDraft(Base):
     )
     approved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     posted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+# --- Serverless mode (migration 0005, docs/SERVERLESS.md) ---------------------------------------------------------
+
+
+class OwnerClaim(Base):
+    __tablename__ = "owner_claims"
+    id: Mapped[uuid.UUID] = _uuid_pk()
+    auth_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True))
+    email: Mapped[str] = mapped_column(String(255))
+    code_hash: Mapped[str] = mapped_column(String(64))
+    status: Mapped[str] = mapped_column(String(20), server_default="pending")
+    error: Mapped[str] = mapped_column(Text, server_default="")
+    created_at: Mapped[datetime] = _created()
+    processed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class DashboardCache(Base):
+    __tablename__ = "dashboard_cache"
+    user_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("users.id"), primary_key=True)
+    path: Mapped[str] = mapped_column(String(500), primary_key=True)
+    status: Mapped[int | None] = mapped_column(Integer)
+    content_type: Mapped[str] = mapped_column(String(100), server_default="")
+    body: Mapped[str | None] = mapped_column(Text)
+    refreshed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    wanted_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class DashboardCommand(Base):
+    __tablename__ = "dashboard_commands"
+    id: Mapped[uuid.UUID] = _uuid_pk()
+    user_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("users.id"))
+    method: Mapped[str] = mapped_column(String(10))
+    path: Mapped[str] = mapped_column(String(500))
+    body: Mapped[Any] = mapped_column(JSONB)
+    status: Mapped[str] = mapped_column(String(20), server_default="pending")
+    response_status: Mapped[int | None] = mapped_column(Integer)
+    response_body: Mapped[str | None] = mapped_column(Text)
+    created_at: Mapped[datetime] = _created()
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class RunnerState(Base):
+    __tablename__ = "runner_state"
+    id: Mapped[bool] = mapped_column(Boolean, primary_key=True, server_default="true")
+    heartbeat_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    woken_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    refreshed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    run_url: Mapped[str] = mapped_column(Text, server_default="")
+
+
+class RateLimit(Base):
+    __tablename__ = "rate_limits"
+    bucket: Mapped[str] = mapped_column(String(100), primary_key=True)
+    window_start: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    hits: Mapped[int] = mapped_column(Integer)

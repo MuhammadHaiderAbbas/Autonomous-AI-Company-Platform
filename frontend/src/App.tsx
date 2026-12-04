@@ -3,6 +3,8 @@ import { useAuth } from "./lib/auth";
 import Layout from "./components/Layout";
 import CompanyLayout from "./components/CompanyLayout";
 import Login from "./pages/Login";
+import ServerlessLogin from "./pages/ServerlessLogin";
+import { SERVERLESS } from "./lib/supabase";
 import Overview from "./pages/Overview";
 import Approvals from "./pages/Approvals";
 import System from "./pages/System";
@@ -20,7 +22,7 @@ import Settings from "./pages/company/Settings";
 
 export default function App() {
   const { token } = useAuth();
-  if (!token) return <Login />;
+  if (!token) return SERVERLESS ? <ServerlessLogin /> : <Login />;
   return (
     <Routes>
       <Route element={<Layout />}>
