@@ -21,7 +21,10 @@ When you outgrow it, move the agents to a server (a small VPS) and keep the same
                                              │  changes: queued for the runner
                                              │  "wake up": GitHub workflow_dispatch (pg_net, token in Vault)
                                              ▼
- GitHub Actions "Agents" workflow ──► the same database (acos schema, as the acos_app role)
+ GitHub Actions "Agents" workflow ──► Supabase Edge Function acos-runner-credentials
+   (GitHub identity token)               checks the token, returns the runner's secrets from Vault
+        │
+        └──► the same database (acos schema, as the acos_app role)
    links accounts, carries out queued changes through the ACOS API in-process, runs the agents' tasks,
    refreshes the dashboard's cache, then stops
 
@@ -48,7 +51,8 @@ When you outgrow it, move the agents to a server (a small VPS) and keep the same
   - While a run is going, a change shows up in seconds to about half a minute.
   - When no run is going, the dashboard starts one (it shows "Agents starting…"). GitHub usually starts it within a
     minute or two, sometimes longer.
-  - Without the wake-up token from step 5, the runner only starts on its 20-minute schedule.
+  - Without the wake-up token from step 5, the runner only starts on its schedule. GitHub runs scheduled workflows
+    when it has capacity, so the gap can be much longer than 20 minutes.
 - **No live activity stream.** The dashboard polls instead. "Data from …" at the bottom of the menu says how fresh it
   is.
 - **Run logs are public** in a public repository. The runner keeps its logs short (`QUIET_LOGS`): counts and timings,
@@ -82,57 +86,116 @@ role. It creates:
 It does not touch any other table in the project. The tables and functions themselves are created by the Agents
 workflow on its first run (`alembic upgrade head`).
 
-### 2. Give `acos_app` a password
+### 2. Keep the runner's secrets in Supabase Vault
 
-In the SQL editor (use a long random value, for example from `openssl rand -hex 24`):
+The runner needs a database password, an encryption key and a registration code. Generate them inside the database,
+so they never pass through your clipboard. Run this once in the SQL editor:
 
 ```sql
-alter role acos_app with password 'paste-the-random-password-here';
+do $$
+declare
+  pw   text := encode(extensions.gen_random_bytes(24), 'hex');
+  code text := encode(extensions.gen_random_bytes(12), 'hex');
+begin
+  execute format('alter role acos_app with password %L', pw);
+  if exists (select 1 from vault.secrets where name = 'acos_app_password') then
+    perform vault.update_secret((select id from vault.secrets where name = 'acos_app_password'), pw);
+  else
+    perform vault.create_secret(pw, 'acos_app_password');
+  end if;
+  if not exists (select 1 from vault.secrets where name = 'acos_secrets_key') then
+    perform vault.create_secret(encode(extensions.gen_random_bytes(32), 'hex'), 'acos_secrets_key');
+  end if;
+  if not exists (select 1 from vault.secrets where name = 'acos_registration_code') then
+    perform vault.create_secret(code, 'acos_registration_code');
+  end if;
+  -- Who may fetch them: this repository's Agents workflow, on main. Use your own repository id and path.
+  if not exists (select 1 from vault.secrets where name = 'acos_runner_repository_id') then
+    perform vault.create_secret('<repository-id>', 'acos_runner_repository_id');
+    perform vault.create_secret('<owner>/<repository>/.github/workflows/agents.yml@refs/heads/main',
+                                'acos_runner_workflow_ref');
+  end if;
+end $$;
 ```
 
-Then build the database address the runner will use:
+The repository id is a number: `gh api repos/<owner>/<repository> --jq .id`, or open
+`https://api.github.com/repos/<owner>/<repository>` and look for `"id"`. The id stays the same if the repository is
+renamed; a fork has its own.
 
-1. Open **Supabase → Connect** and copy the **Session pooler** connection string (port 5432). Don't use the direct
-   connection, which needs IPv6 that GitHub's runners don't have. Don't use the transaction pooler (port 6543)
-   either.
-2. Change the user from `postgres.<project-ref>` to `acos_app.<project-ref>`, and put in the password:
+| Vault entry | What it is |
+| --- | --- |
+| `acos_app_password` | The `acos_app` role's password |
+| `acos_secrets_key` | Encrypts the GitHub token and the Stripe key you connect in the dashboard. Never change it once used: you would have to reconnect them |
+| `acos_registration_code` | You type it once in the dashboard to link your account (step 7) |
+| `acos_runner_repository_id`, `acos_runner_workflow_ref` | Which workflow may fetch the entries above |
+| `acos_gemini_api_key`, `acos_groq_api_key`, `acos_anthropic_api_key`, `acos_openai_api_key` | Optional AI keys. See [Real AI for free](#real-ai-for-free) |
+
+To read one, for example the registration code:
+
+```sql
+select decrypted_secret from vault.decrypted_secrets where name = 'acos_registration_code';
+```
+
+### 3. Deploy the credentials function
+
+The `acos-runner-credentials` Supabase Edge Function hands the runner its secrets
+(`supabase/functions/acos-runner-credentials/index.ts`). How it decides who gets them:
+
+1. Each run of the Agents workflow asks GitHub for an OpenID Connect token. GitHub signs it, and it says which
+   repository, workflow file, branch and event the job runs for.
+2. The function checks GitHub's signature and the token's audience (`acos-runner`).
+3. It compares the repository, workflow and branch with the `acos_runner_*` entries in Vault. A fork, a pull request,
+   another workflow or another branch gets nothing.
+4. It returns the secrets from Vault. The runner masks them in the log before printing anything.
+
+Deploy it with JWT verification off, because the GitHub token is its authentication:
+
+```bash
+supabase functions deploy acos-runner-credentials --no-verify-jwt --project-ref <project-ref>
+```
+
+Or, in the dashboard: **Edge Functions → Deploy a new function → Via editor**, name it `acos-runner-credentials`,
+paste `index.ts`, and turn off **Verify JWT** in its settings.
+
+### 4. Point the repository at your project
+
+Edit `.github/acos-serverless.json`. Nothing in it is secret:
+
+| Field | Value |
+| --- | --- |
+| `repository` | `<owner>/<repository>`. In a fork the file is ignored until you change this |
+| `supabase_url` | `https://<project-ref>.supabase.co` (Supabase → Project Settings → Data API) |
+| `supabase_publishable_key` | The publishable key (`sb_publishable_…`, Supabase → Project Settings → API Keys). It is meant to be public |
+| `credentials_function` | `acos-runner-credentials` |
+| `database_role` | `acos_app` |
+| `database_hosts` | Your project's **session pooler** host from **Supabase → Connect** (port 5432), e.g. `aws-0-eu-west-2.pooler.supabase.com`. The runner tries each in turn. Not the direct host: it needs IPv6, which GitHub's runners don't have |
+
+Pushing it to `main` rebuilds the dashboard in serverless mode and starts the Agents workflow, which creates the
+tables.
+
+Optional repository **variables** (GitHub → Settings → Secrets and variables → Actions → Variables):
+
+| Variable | Value |
+| --- | --- |
+| `SUPABASE_URL`, `SUPABASE_PUBLISHABLE_KEY` | Override the file |
+| `AI_ROUTE_STRATEGIC`, `AI_ROUTE_ECONOMY` | The default, `auto`, uses every AI key you added (Anthropic, then Gemini, then Groq), and the simulation when there is none. Or name models yourself, e.g. `gemini:gemini-flash-latest,groq:openai/gpt-oss-120b` |
+| `AI_FREE_TIER` | Defaults to `true`, which records Gemini and Groq calls at no cost. Set `false`, and add prices in `MODEL_PRICES_JSON`, if you turn on paid billing for those keys |
+| `MEMORY_EMBEDDINGS` | Defaults to `local` (free, matches words). `gemini:gemini-embedding-001` matches meaning, with the Gemini key. See [MEMORY.md](MEMORY.md) |
+| `RESEARCH_PROVIDERS` | Defaults to all five: `hackernews,github,stackexchange,github_issues,npm` |
+| `DATABASE_SCHEMA` | Defaults to `acos` |
+
+Leave `ACOS_URL` unset: it would switch the dashboard to server mode.
+
+#### Or: repository secrets instead of Vault
+
+If you prefer GitHub secrets, add `DATABASE_URL`, `SECRETS_KEY` and `REGISTRATION_CODE` (and any of
+`GEMINI_API_KEY`, `GROQ_API_KEY`, `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`) under **Secrets**. When all three are set,
+the runner uses them and never calls the credentials function. `DATABASE_URL` is the session pooler string with the
+user changed to `acos_app.<project-ref>`:
 
 ```
 postgresql://acos_app.<project-ref>:<password>@aws-<n>-<region>.pooler.supabase.com:5432/postgres?sslmode=require
 ```
-
-### 3. Add the repository secrets
-
-Go to **GitHub → Settings → Secrets and variables → Actions → Secrets**:
-
-| Secret | Value |
-| --- | --- |
-| `DATABASE_URL` | The address from step 2 |
-| `SECRETS_KEY` | A random value (`openssl rand -hex 32`). It encrypts the GitHub token and the Stripe key you connect in the dashboard. Keep it: changing it means reconnecting them |
-| `REGISTRATION_CODE` | A long random phrase. You type it once in the dashboard to link your account |
-| `GEMINI_API_KEY` | Optional, free: real AI with no card. See [Real AI for free](#real-ai-for-free) |
-| `GROQ_API_KEY` | Optional, free: a second free provider, used when the first is busy. Same section |
-| `ANTHROPIC_API_KEY` | Optional, paid: Claude models, used first when set |
-
-With none of the AI keys, the agents run on the free simulation: clearly labelled simulated output, so you can try
-every screen. Research is always live.
-
-### 4. Add the repository variables
-
-Go to **GitHub → Settings → Secrets and variables → Actions → Variables**:
-
-| Variable | Value |
-| --- | --- |
-| `SUPABASE_URL` | `https://<project-ref>.supabase.co` (Supabase → Project Settings → Data API) |
-| `SUPABASE_PUBLISHABLE_KEY` | The publishable key (`sb_publishable_…`, Supabase → Project Settings → API Keys). It is meant to be public |
-| `AI_ROUTE_STRATEGIC`, `AI_ROUTE_ECONOMY` | Optional. The default, `auto`, uses every AI key you added in step 3 (Anthropic, then Gemini, then Groq), and the simulation when there is none. Or name models yourself, e.g. `gemini:gemini-flash-latest,groq:openai/gpt-oss-120b` |
-| `AI_FREE_TIER` | Optional; defaults to `true`, which records Gemini and Groq calls at no cost. Set `false`, and add prices in `MODEL_PRICES_JSON`, if you turn on paid billing for those keys |
-| `MEMORY_EMBEDDINGS` | Optional; defaults to `local` (free, matches words). `gemini:gemini-embedding-001` matches meaning, with the Gemini key. See [MEMORY.md](MEMORY.md) |
-| `RESEARCH_PROVIDERS` | Optional; defaults to all five: `hackernews,github,stackexchange,github_issues,npm` |
-| `DATABASE_SCHEMA` | Optional; defaults to `acos` |
-
-Leave `ACOS_URL` unset. Setting `SUPABASE_URL` is what switches on the Agents workflow and serverless mode for the
-dashboard.
 
 ### 5. Let the dashboard wake the runner (recommended)
 
@@ -160,11 +223,15 @@ this repository.
 
 1. **Actions → Pages → Run workflow.** This rebuilds the dashboard with the Supabase settings. Any push to `main`
    does the same.
-2. **Actions → Agents → Run workflow.** This first run checks the secrets, connects to the database and brings the
-   tables up to date.
+2. **Actions → Agents → Run workflow.** This first run fetches its credentials, connects to the database and brings
+   the tables up to date. A push of `.github/acos-serverless.json` does both by itself.
 
-If it fails at "Update the database", the `DATABASE_URL` is wrong. Check the user name (`acos_app.<project-ref>`),
-the password and the pooler host.
+If it fails:
+- at **Get the runner's credentials**, the message says why. A refusal (403) means the `acos_runner_*` entries in
+  Vault don't match this repository and workflow; the function's logs in Supabase say which part. "Could not connect
+  to the database" lists each pooler host it tried: "Tenant or user not found" means a wrong host, "password
+  authentication failed" means `acos_app_password` is not the role's password (run step 2 again).
+- at **Update the database**, the database was reached but the tables could not be updated; the error is in the log.
 
 ### 7. Create your owner account
 
@@ -174,7 +241,7 @@ the password and the pooler host.
      the dashboard and sign in.
    - Or skip the email: in **Supabase → Authentication → Users → Add user**, create the account with **Auto Confirm
      User** ticked.
-3. Enter the registration code from step 3. The runner checks it and links your account; this takes up to a few
+3. Enter the registration code (Vault: `acos_registration_code`, step 2). The runner checks it and links your account; this takes up to a few
    minutes when the runner has to start. The code links one account: once it is linked, nobody else can claim it.
 
 ### 8. Use ACOS
@@ -191,13 +258,25 @@ Landing pages and apps published from now on send their signups and counts to Su
 
 ## Real AI for free
 
-Two providers give a free API key without a card. Add either or both as repository secrets (step 3); with the default
-`auto` routes the agents use them at once, from the next run.
+Two providers give a free API key without a card. Add either or both to Supabase Vault; with the default `auto`
+routes the agents use them from the next run.
 
-| Provider | Where to get the key | Secret |
+| Provider | Where to get the key | Vault entry (or repository secret) |
 | --- | --- | --- |
-| Google Gemini | [Google AI Studio](https://aistudio.google.com/apikey): sign in, **Create API key** | `GEMINI_API_KEY` |
-| Groq | [GroqCloud console](https://console.groq.com/keys): sign up, **Create API Key** | `GROQ_API_KEY` |
+| Google Gemini | [Google AI Studio](https://aistudio.google.com/apikey): sign in, **Create API key** | `acos_gemini_api_key` (`GEMINI_API_KEY`) |
+| Groq | [GroqCloud console](https://console.groq.com/keys): sign up, **Create API Key** | `acos_groq_api_key` (`GROQ_API_KEY`) |
+
+In the SQL editor, with your key between the first quotes:
+
+```sql
+select vault.create_secret('paste-your-gemini-key', 'acos_gemini_api_key');
+```
+
+To replace a key later:
+
+```sql
+select vault.update_secret((select id from vault.secrets where name = 'acos_gemini_api_key'), 'new-key');
+```
 
 With both, each request goes to Gemini first and to Groq when Gemini fails or is busy. The models are:
 
@@ -225,17 +304,17 @@ Before you rely on them:
 
 Everything above, in order. Nothing to buy; each step is free.
 
-1. Supabase SQL editor: the [setup SQL](#appendix-setup-sql) has been run (step 1), and `acos_app` has a password
-   (step 2).
-2. GitHub secrets: `DATABASE_URL`, `SECRETS_KEY`, `REGISTRATION_CODE`, plus `GEMINI_API_KEY` and/or `GROQ_API_KEY` for
-   real AI (step 3).
-3. GitHub variables: `SUPABASE_URL` and `SUPABASE_PUBLISHABLE_KEY` (step 4).
+1. Supabase SQL editor: the [setup SQL](#appendix-setup-sql) has been run (step 1), and the runner's secrets are in
+   Vault (step 2).
+2. Supabase: the `acos-runner-credentials` function is deployed with JWT verification off (step 3).
+3. `.github/acos-serverless.json` names your project and pooler host, and is pushed to `main` (step 4).
 4. Supabase Vault: `acos_dispatch_token`, so the dashboard can wake the runner (step 5, recommended).
-5. Actions: run **Pages**, then **Agents**. The Agents run should end green, with "Update the database" and "Run the
-   agents" passed (step 6).
+5. Actions: **Pages** and **Agents** ran green; the Agents run shows "Get the runner's credentials", "Update the
+   database" and "Run the agents" passed (step 6).
 6. Dashboard: create your account and enter the registration code (step 7). The banner at the top says
    "Simulation mode" until an AI key is in place.
-7. Create a company and press **Start**. Research, decisions and the company's memory fill in over the next runs.
+7. Optional: a free Gemini or Groq key in Vault for real AI ([Real AI for free](#real-ai-for-free)).
+8. Create a company and press **Start**. Research, decisions and the company's memory fill in over the next runs.
 
 ## Security
 
@@ -254,7 +333,14 @@ Everything above, in order. Nothing to buy; each step is free.
 - **Anyone can sign up to your Supabase project's Auth** if sign-ups are on (for example for your portfolio). Without
   the registration code such an account sees and changes nothing in ACOS. A linking attempt is limited to five per
   hour per account, and wakes the runner at most once every three minutes.
-- **The runner's secrets** live in GitHub Actions secrets. The wake-up token lives in Supabase Vault.
+- **The runner's secrets** live in Supabase Vault (or GitHub secrets, if you chose those).
+  - Only the credentials function reads them, and it answers only a token that GitHub signed for this repository's
+    Agents workflow on `main`. Forks, pull requests and other workflows can't get one; neither can anyone who can only
+    read the repository.
+  - Anyone who can push to `main` can change the workflow, and so could get the secrets. That was already true with
+    GitHub secrets.
+  - The runner masks every secret in the job's log before it prints anything.
+- **The wake-up token** lives in Supabase Vault and can only start workflows in this repository.
 
 ## Moving to a server later
 
@@ -262,7 +348,9 @@ The database stays where it is. [VPS.md](VPS.md) sets up a server with one comma
 
 - point the server at the same `DATABASE_URL`, with `DATABASE_SCHEMA=acos` and the same `SECRETS_KEY`;
 - give your account a password with `python -m app.set_password <email>`;
-- remove the `SUPABASE_URL` variable, which stops the Agents workflow and switches the dashboard back to server mode;
+- the server needs `DATABASE_URL`, `SECRETS_KEY` and `REGISTRATION_CODE` itself: read them from Vault (step 2);
+- empty `supabase_url` in `.github/acos-serverless.json` (and remove the `SUPABASE_URL` variable if you set it), which
+  stops the Agents workflow and switches the dashboard back to server mode;
 - set `ACOS_URL` and re-run the Pages workflow.
 
 Landing pages already published keep sending signups to Supabase, which is the same database, so nothing is lost.
@@ -272,9 +360,11 @@ Landing pages already published keep sending signups to Supabase, which is the s
 ```sql
 drop owned by acos_app;            -- the acos schema, its tables and the nine public functions
 drop schema if exists acos_ops cascade;
-delete from vault.secrets where name = 'acos_dispatch_token';
+delete from vault.secrets where name like 'acos\_%';  -- the runner's secrets and the wake-up token
 drop role acos_app;
 ```
+
+Then delete the `acos-runner-credentials` function under **Edge Functions**.
 
 ## Appendix: setup SQL
 

@@ -3,7 +3,8 @@ name: Pages
 # Publishes the ACOS homepage (site/) and the dashboard (frontend/, served at /app/) on GitHub Pages.
 # One-time setup: Settings → Pages → Build and deployment → Source: "GitHub Actions".
 # The dashboard connects to the server in the ACOS_URL repository variable; without it, visitors enter an address.
-# With the SUPABASE_URL and SUPABASE_PUBLISHABLE_KEY variables it runs without a server instead (docs/SERVERLESS.md).
+# With a Supabase project (in .github/acos-serverless.json, or the SUPABASE_URL and SUPABASE_PUBLISHABLE_KEY
+# repository variables, which win) it runs without a server instead (docs/SERVERLESS.md).
 
 on:
   push:
@@ -12,6 +13,7 @@ on:
       - site/**
       - frontend/**
       - docs/screenshots/**
+      - .github/acos-serverless.json
       - .github/workflows/pages.yml
   workflow_dispatch:
 
@@ -43,6 +45,13 @@ jobs:
           VITE_SUPABASE_URL: ${{ vars.SUPABASE_URL }}
           VITE_SUPABASE_KEY: ${{ vars.SUPABASE_PUBLISHABLE_KEY }}
         run: |
+          config=../.github/acos-serverless.json
+          if [ -z "$VITE_SUPABASE_URL" ] && [ -f "$config" ] && [ -z "$VITE_API_URL" ] \
+             && [ "$(jq -r '.repository // "" | ascii_downcase' "$config")" = "${GITHUB_REPOSITORY,,}" ]; then
+            export VITE_SUPABASE_URL="$(jq -r '.supabase_url // ""' "$config")"
+            export VITE_SUPABASE_KEY="$(jq -r '.supabase_publishable_key // ""' "$config")"
+          fi
+          echo "Dashboard mode: $([ -n "$VITE_SUPABASE_URL" ] && echo "serverless ($VITE_SUPABASE_URL)" || echo server)"
           npm ci
           npm run build
       - name: Assemble the site

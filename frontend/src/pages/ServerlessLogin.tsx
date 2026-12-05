@@ -172,7 +172,9 @@ function LinkAccount({ session, onCheck, onSignOut, error: outerError }: {
         </h2>
         <p className="mt-1 text-sm text-slate-400">
           Signed in as <span className="text-slate-200">{session?.email || currentEmail()}</span>. Enter the
-          registration code (the REGISTRATION_CODE secret of this repository) to become this ACOS's owner.
+          registration code to become this ACOS's owner. It is in Supabase Vault as{" "}
+          <span className="font-mono text-slate-300">acos_registration_code</span> (or the REGISTRATION_CODE repository
+          secret, if you set one).
         </p>
       </div>
       {waiting ? (
@@ -180,7 +182,8 @@ function LinkAccount({ session, onCheck, onSignOut, error: outerError }: {
           <LoaderCircle className="mt-0.5 size-4 shrink-0 animate-spin text-indigo-300" />
           <span>
             Checking the code. The agents' runner does this on GitHub Actions
-            {phase === "working" ? ", which is running now." : ", which can take a minute or two to start."}
+            {phase === "working" ? ", which is running now."
+              : ", which starts within a few minutes, or at its next scheduled run if the dashboard cannot wake it."}
           </span>
         </div>
       ) : (

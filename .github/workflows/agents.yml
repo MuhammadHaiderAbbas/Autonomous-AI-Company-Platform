@@ -4,17 +4,26 @@ name: Agents
 # workflow is the agents' runner. It links dashboard accounts, carries out the changes the owner made in the dashboard,
 # runs the agents' tasks and caches what the dashboard shows, then stops.
 #
-# It starts on a schedule and when the dashboard asks for it (Supabase starts it through workflow_dispatch). It does
-# nothing until the repository variable SUPABASE_URL is set. Setup: docs/SERVERLESS.md.
+# It starts on a schedule, when the dashboard asks for it (workflow_dispatch) and when the database's migrations or this
+# setup change on main. Its credentials come from Supabase Vault, in exchange for the job's GitHub identity token
+# (app/runner_credentials.py), or from repository secrets if they are set. Nothing runs until
+# .github/acos-serverless.json or the SUPABASE_URL repository variable names a Supabase project.
 
 on:
   schedule:
     - cron: "7,27,47 * * * *"
   workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - .github/acos-serverless.json
+      - .github/workflows/agents.yml
+      - backend/migrations/**
 
 permissions:
   contents: read
-  actions: write  # to start the next run when tasks are due soon
+  actions: write   # to start the next run when tasks are due soon
+  id-token: write  # to prove to the credentials function that this is this repository's Agents workflow on main
 
 # One run at a time; a run asked for while one is going waits for it instead of being dropped.
 concurrency:
@@ -23,23 +32,26 @@ concurrency:
 
 jobs:
   run:
-    if: vars.SUPABASE_URL != ''
     runs-on: ubuntu-latest
     timeout-minutes: 30
     defaults:
       run:
         working-directory: backend
     env:
-      DATABASE_URL: ${{ secrets.DATABASE_URL }}
+      # Optional: repository secrets and variables win over Supabase Vault and .github/acos-serverless.json. The
+      # credentials step turns them into DATABASE_URL, SECRETS_KEY... for the steps after it.
+      ACOS_SECRET_DATABASE_URL: ${{ secrets.DATABASE_URL }}
+      ACOS_SECRET_SECRETS_KEY: ${{ secrets.SECRETS_KEY }}
+      ACOS_SECRET_REGISTRATION_CODE: ${{ secrets.REGISTRATION_CODE }}
+      ACOS_SECRET_ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+      ACOS_SECRET_OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+      ACOS_SECRET_GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+      ACOS_SECRET_GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+      ACOS_VAR_SUPABASE_URL: ${{ vars.SUPABASE_URL }}
+      ACOS_VAR_SUPABASE_PUBLISHABLE_KEY: ${{ vars.SUPABASE_PUBLISHABLE_KEY }}
       DATABASE_SCHEMA: ${{ vars.DATABASE_SCHEMA || 'acos' }}
-      SECRETS_KEY: ${{ secrets.SECRETS_KEY }}
-      REGISTRATION_CODE: ${{ secrets.REGISTRATION_CODE }}
-      ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
-      OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
-      # Free keys, no card needed (docs/SERVERLESS.md, "Real AI for free"). With 'auto' routes, every provider whose
-      # key is set is used, best first; with no key at all, the agents run on the free simulation.
-      GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
-      GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+      # With 'auto' routes, every provider whose key is set is used, best first (free Gemini and Groq keys work:
+      # docs/SERVERLESS.md, "Real AI for free"); with no key at all, the agents run on the free simulation.
       AI_FREE_TIER: ${{ vars.AI_FREE_TIER || 'true' }}
       AI_ROUTE_STRATEGIC: ${{ vars.AI_ROUTE_STRATEGIC || 'auto' }}
       AI_ROUTE_ECONOMY: ${{ vars.AI_ROUTE_ECONOMY || 'auto' }}
@@ -47,8 +59,6 @@ jobs:
       RESEARCH_PROVIDERS: ${{ vars.RESEARCH_PROVIDERS || 'hackernews,github,stackexchange,github_issues,npm' }}
       # Only sent to api.github.com by the GitHub research sources, for their higher search rate limit.
       GITHUB_TOKEN: ${{ github.token }}
-      SUPABASE_URL: ${{ vars.SUPABASE_URL }}
-      SUPABASE_PUBLISHABLE_KEY: ${{ vars.SUPABASE_PUBLISHABLE_KEY }}
       ENVIRONMENT: production
       ALLOW_REGISTRATION: "false"
       # This repository's run logs are public: keep SQL parameters and task details out of them.
@@ -56,16 +66,6 @@ jobs:
       RUNNER_BUDGET_SECONDS: "1200"
       RUNNER_LINGER_SECONDS: "240"
     steps:
-      - name: Check the secrets
-        run: |
-          missing=""
-          for name in DATABASE_URL SECRETS_KEY REGISTRATION_CODE; do
-            [ -n "${!name}" ] || missing="$missing $name"
-          done
-          if [ -n "$missing" ]; then
-            echo "::error::Add these repository secrets first (docs/SERVERLESS.md):$missing"
-            exit 1
-          fi
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v6
         with:
@@ -74,10 +74,15 @@ jobs:
           enable-cache: true
           cache-dependency-glob: backend/uv.lock
       - run: uv sync --frozen --no-dev
+      - name: Get the runner's credentials
+        id: credentials
+        run: uv run --no-sync python -m app.runner_credentials
       - name: Update the database
+        if: steps.credentials.outputs.enabled == 'true'
         run: uv run --no-sync alembic upgrade head
       - name: Run the agents
         id: agents
+        if: steps.credentials.outputs.enabled == 'true'
         run: uv run --no-sync python -m app.serverless
       - name: Start the next run (tasks are due soon)
         if: steps.agents.outputs.more_work == 'true'

@@ -1,0 +1,12 @@
+{
+  "about": "Public settings of this repository's serverless ACOS (docs/SERVERLESS.md). Nothing here is secret: the publishable key is meant for browsers, and the runner's credentials come from Supabase Vault through the credentials function, which only answers this repository's Agents workflow on main. In a fork, put your own project here (or set the SUPABASE_URL and SUPABASE_PUBLISHABLE_KEY repository variables).",
+  "repository": "MuhammadHaiderAbbas/Autonomous-AI-Company-Platform",
+  "supabase_url": "https://iemfjnspqlobfjvucdsi.supabase.co",
+  "supabase_publishable_key": "sb_publishable_XmC893WTfmjviOz7HNUGKA_MLBIdrKF",
+  "credentials_function": "acos-runner-credentials",
+  "database_role": "acos_app",
+  "database_hosts": [
+    "aws-1-eu-west-2.pooler.supabase.com",
+    "aws-0-eu-west-2.pooler.supabase.com"
+  ]
+}

@@ -60,7 +60,9 @@ export async function signInWithPassword(email: string, password: string): Promi
 
 /** Create a Supabase Auth account. Returns null when the project asks people to confirm their email first. */
 export async function signUp(email: string, password: string): Promise<Session | null> {
-  const data = await authCall("signup", { email, password });
+  // The confirmation email links back here (when Supabase allows this address; otherwise to its Site URL).
+  const back = encodeURIComponent(window.location.origin + window.location.pathname);
+  const data = await authCall(`signup?redirect_to=${back}`, { email, password });
   return data.access_token ? keep(data) : null;
 }
 

@@ -257,7 +257,7 @@ AI_ROUTE_ECONOMY=auto
 ```
 
 `auto` uses every provider whose key is set (Anthropic, then Gemini, then Groq), and the simulation when there is
-none. In serverless mode `auto` is the default, so adding the keys as repository secrets is all it takes. Free tiers
+none. In serverless mode `auto` is the default, so adding the keys to Supabase Vault is all it takes. Free tiers
 allow few requests a minute and may use what you send to improve their models; when one is busy, ACOS waits, retries
 once and moves on to the next provider. Details: [docs/SERVERLESS.md](docs/SERVERLESS.md#real-ai-for-free).
 
@@ -430,7 +430,9 @@ CI runs all of this, plus a Docker build, on every push.
 - the agents in the **Agents** workflow ([`.github/workflows/agents.yml`](.github/workflows/agents.yml)), which
   starts every 20 minutes and whenever you use the dashboard.
 
-Setup is a few SQL statements and some repository secrets and variables, about 20 minutes. Changes in the dashboard
+Setup is a few SQL statements, one Supabase function and one settings file, about 20 minutes. No secret is copied into
+GitHub: the runner proves with GitHub's identity token that it is this repository's Agents workflow, and a Supabase
+function hands it its credentials from Vault. Changes in the dashboard
 take seconds to a few minutes, because the agents' runner has to start first. GitHub Actions is meant for
 development work, so treat this as a free way to run ACOS while you try it, then move to a server.
 
@@ -452,8 +454,9 @@ free tiers: the service sleeps after about 15 minutes without traffic, which pau
 - `/`: the ACOS homepage ([`site/`](site/)), plain HTML and CSS.
 - `/app/`: the dashboard, built for GitHub Pages. Your session token stays in memory only, because product apps are
   published on the same `github.io` origin; reloading the page signs you out. It connects in one of two ways:
-  - **Serverless mode:** with the repository variables `SUPABASE_URL` and `SUPABASE_PUBLISHABLE_KEY`, it signs in
-    with Supabase and needs no server ([docs/SERVERLESS.md](docs/SERVERLESS.md)).
+  - **Serverless mode:** with a Supabase project in [`.github/acos-serverless.json`](.github/acos-serverless.json)
+    (or the `SUPABASE_URL` and `SUPABASE_PUBLISHABLE_KEY` repository variables), it signs in with Supabase and needs
+    no server ([docs/SERVERLESS.md](docs/SERVERLESS.md)).
   - **Server mode:** otherwise it talks to an ACOS server: the `ACOS_URL` repository variable by default, or one you
     enter on the sign-in page. That server must allow the origin `https://<your-user>.github.io` in `CORS_ORIGINS`
     (the Render blueprint sets it for this repository).
@@ -571,6 +574,7 @@ backend/              FastAPI API, worker, orchestration, AI gateway (Python, uv
   app/research/       live research sources
   app/revenue/        Stripe client, offers, the sync that reads payments back, and the ledger
   app/serverless.py   the agents' runner for serverless mode (GitHub Actions + Supabase)
+  app/runner_credentials.py  the runner's credentials: repository secrets, or Supabase Vault via GitHub's OIDC token
   app/set_password.py set an owner's password from the command line
   migrations/         Alembic migrations (schema, RLS policies, audit triggers)
   tests/              isolation, lifecycle, build, launch, ship, serverless, revenue, memory and tools, research
@@ -584,6 +588,8 @@ docs/                 architecture notes, deployment guides (DEPLOY.md, SERVERLE
 Dockerfile            single-service image (dashboard + API + worker) for free hosting
 render.yaml           Render blueprint
 .github/workflows/    CI, the image for VPS installs, Render deploys, the website, and the serverless Agents runner
+.github/acos-serverless.json  public settings of serverless mode (Supabase project, pooler hosts)
+supabase/functions/   the Edge Function that gives the serverless runner its credentials from Vault
 ```
 
 ## Roadmap
