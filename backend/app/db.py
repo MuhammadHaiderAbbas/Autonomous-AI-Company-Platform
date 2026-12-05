@@ -64,11 +64,18 @@ def use_schema(engine: AsyncEngine, schema: str) -> None:
     if not re.fullmatch(r"[a-z_][a-z0-9_]{0,62}", schema):
         raise ValueError("DATABASE_SCHEMA must be a lowercase SQL identifier")
 
-    @event.listens_for(engine.sync_engine, "connect")
+    @event.listens_for(engine.sync_engine, "connect", insert=True)
     def _set_search_path(dbapi_connection, _record) -> None:  # noqa: ANN001
-        cursor = dbapi_connection.cursor()
-        cursor.execute(f"SET search_path TO {schema}")
-        cursor.close()
+        # Outside a transaction: otherwise the driver opens one for the SET, and if the connection's first transaction
+        # is rolled back (any read-only request) the SET is undone and the tables are looked for in the wrong schema.
+        autocommit = dbapi_connection.autocommit
+        dbapi_connection.autocommit = True
+        try:
+            cursor = dbapi_connection.cursor()
+            cursor.execute(f"SET SESSION search_path TO {schema}")
+            cursor.close()
+        finally:
+            dbapi_connection.autocommit = autocommit
 
 
 def get_engine() -> AsyncEngine:
