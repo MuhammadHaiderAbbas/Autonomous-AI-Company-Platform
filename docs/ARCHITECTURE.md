@@ -1,4 +1,4 @@
-# ACOS architecture (v0.7.0)
+# ACOS architecture (v0.8.0)
 
 ## Components
 
@@ -75,7 +75,7 @@ The [VPS install](VPS.md) runs that same image on one small server (`deploy/vps/
 | --- | --- |
 | `users` | Owners |
 | `companies` | Status, stage, budget, spend, limits (in `settings`) |
-| `departments`, `agents` | The organisation; each agent has a role, model tier, system prompt and limits |
+| `departments`, `agents` | The organisation; each agent has a role, model tier, system prompt, limits and its tools (`tools`: null means the role's defaults) |
 | `tasks` | The work queue: kind, input, output, status, attempts, depth, parent; one row per unit of agent work |
 | `agent_messages` | Hand-offs between agents (assignment, research result, completion report, error report) |
 | `research_sources` | Every fetched source: provider, URL, title, snippet, metrics |
@@ -96,6 +96,7 @@ The [VPS install](VPS.md) runs that same image on one small server (`deploy/vps/
 | `offers` | Something sold on a landing page: name, description, button label, one-time price, status (`awaiting_approval`, `creating`, `live`, `stopped`, `replaced`, `rejected`), mode, the Stripe product, price and Payment Link IDs, the proposal and when it was last read from Stripe. At most one live and one pending offer per launch |
 | `payments` | One row per completed, paid Checkout Session read from Stripe: amount, currency, mode, time, Stripe IDs. No buyer details |
 | `payment_adjustments` | Refunds and disputes of those payments, with their current Stripe status |
+| `memories` | The company's memory: kind (`note`, `feedback`, `decision`, `outcome`, `lesson`), source (`owner`, `platform`, `agent`), title, content, importance, pinned, the embedding (`REAL[]`) and which embedder made it, use counts, and a dedupe key so retries remember once |
 | `worker_heartbeats` | Worker liveness |
 
 ## Tenant isolation
@@ -135,6 +136,35 @@ Isolation is enforced by PostgreSQL, so an application bug cannot leak one compa
 
 The cycle pipeline is fixed code (`handlers.py`). The agents decide the content: strategy, queries, opportunities,
 which one to select, the spec and the architecture. The platform decides the control flow and enforces the rules.
+
+## Memory and tools
+
+Details for owners are in [MEMORY.md](MEMORY.md).
+
+- **Tools** (`orchestration/tools.py`). A registry maps each tool to the task kinds that need it, and each role to
+  its default tools. `agents.tools` overrides the defaults per agent.
+  - Before a handler runs, the engine checks the agent has every tool its task kind needs. A missing tool is a
+    non-retryable `TaskFailure`, which pauses the company with an escalation naming the tool.
+  - Each prompt's system part ends with the agent's tools, so the agent does not plan work it cannot do.
+- **Remembering** (`memory/store.py`).
+  - A SQLAlchemy `before_flush` hook adds a memory for every new `Decision`, in the same transaction, wherever the
+    decision is recorded. Its dedupe key is the decision's ID.
+  - Approval resolution adds the owner's note as feedback, or a rejection without a note as an outcome.
+  - Review handlers add the agent's lessons when it has the `memory.write` tool.
+  - Inserts with a dedupe key use `ON CONFLICT DO NOTHING`, so a retried task remembers once.
+- **Recall.** `TaskContext.ask` fetches memories once per task for agents with `memory.read`. The query is the task's
+  title, objective and the start of its prompt.
+  - Ranking is one SQL query: the dot product of normalised vectors (`unnest(embedding, :query)`), plus 0.02 per point
+    of importance and 0.15 for pinned. Pinned memories always qualify; others need a similarity of at least 0.08.
+    Memories from the current task are excluded.
+  - The memories are prepended to the prompt, delimited and marked with their source, with a header saying they are
+    context, not instructions. Their IDs are saved in the task's output.
+- **Embeddings** (`memory/embeddings.py`). The default is a local hashed bag of words and word pairs (384
+  dimensions, blake2b), which needs no model and no network. An OpenAI-compatible embedding model can be used instead
+  (`MEMORY_EMBEDDINGS`). Remote embeddings are budget-checked and recorded in `model_usage`, and embedding failures
+  only cost the task its memories. Vectors made by another embedder are ignored and re-embedded lazily.
+- **Why no pgvector.** Arrays and SQL keep memory working on any PostgreSQL, including Supabase projects without the
+  extension. Each search reads one company's memories, which is fine at the scale of one company's history.
 
 ## Build phase
 
@@ -247,6 +277,14 @@ The ratings themselves still come from a model, which is why the evidence rules 
   - Refusals and truncated replies become explicit errors rather than broken JSON.
 - **Simulation provider.** Returns deterministic, clearly labelled output so the whole platform can be run and
   tested for free.
+- **Free-key providers.** `gemini` and `groq` are presets of the OpenAI-compatible adapter with fixed base URLs.
+  - They are priced at 0 while `AI_FREE_TIER` is true; a price in `MODEL_PRICES_JSON` wins.
+  - If a server rejects the strict JSON schema with a 400, the request is sent again in JSON mode with the schema in
+    the prompt, and that model uses JSON mode from then on. Replies are still validated against the schema.
+  - On HTTP 429 the adapter waits `AI_RATE_LIMIT_WAIT_SECONDS` and tries once more (after the SDK's own retries),
+    then gives way to the next entry in the route.
+- **`auto` routes.** `auto` resolves per tier to every provider whose key is set (Anthropic, Gemini, Groq, in that
+  order), or to the simulation provider when none is. It is the default in the serverless Agents workflow.
 
 ## Ship phase
 
@@ -416,14 +454,26 @@ The API and the worker are unchanged; they run inside a short-lived process inst
 | A retry creates duplicate products or Payment Links | Idempotency keys derived from the offer ID; each Stripe ID is saved as soon as it exists; at most one live and one pending offer per launch (unique indexes) |
 | A simulated offer is sold for real money | Offers proposed in simulation mode are refused with a live key, at approval and again when the link is created |
 | Buyers' personal data leaks through ACOS | ACOS stores only amounts, dates and Stripe IDs; names, emails and cards stay in Stripe; agents see totals only |
+| Prompt injection persists through memory (a fetched page or an agent's output becomes a "lesson" that steers later tasks) | Memories are delimited, markup-neutralised and labelled with their source and how far to trust it, under a header saying they are not instructions; agents can only add lessons (when they have `memory.write`), never edit or delete; the owner sees, searches and forgets memories; every control that matters (budget, approvals, tools, evidence rules) is enforced by code, whatever a memory says |
+| One company's memory leaks into another's prompts | `memories` has RLS like every company table; recall runs in the company's scope; tested below the API |
+| An agent does work the owner took away from it | Tools are checked by the engine before each task, not by the prompt; a missing tool stops the task and asks the owner |
+| Personal data from research sources | npm results keep only package data, never maintainers' or publishers' names or emails; GitHub issue results keep the issue's text and counts, as before for other sources |
 
-## Known limitations in v0.7
+## Known limitations in v0.8
 
 - **Audit-log immutability depends on the table owner.** The app role owns the tables (it runs migrations), and a
   table owner can drop triggers. For stronger guarantees, run migrations as a separate owner role and give the app
   role only DML rights.
-- **Research uses public developer communities only.** These signals are indirect: willingness to pay is never
-  verified. Treat selected opportunities as hypotheses.
+- **Research uses public developer communities only** (Hacker News, GitHub repositories and issues, Stack Exchange
+  and npm). These signals are indirect: willingness to pay is never verified. Treat selected opportunities as
+  hypotheses. The GitHub issues and npm formats were checked against the live APIs; Hacker News and Stack Exchange
+  were not reachable from where 0.8 was built, and are unchanged since earlier versions.
+- **Memory search is linear per company and, by default, word-based.** The local embedder matches shared words, not
+  meaning; an embedding model fixes that (`gemini:gemini-embedding-001` is free). Remote embeddings were tested against
+  a fake endpoint only.
+- **Free AI tiers are unverified here.** The Gemini and Groq adapters were tested against mocked HTTP (request shape,
+  JSON-mode fallback, rate-limit handling). Their model names, limits and structured-output support change; confirm
+  with a first run on your own keys.
 - **Shipped apps are static browser apps.** They keep data in each visitor's browser (localStorage or IndexedDB)
   with export and import; there are no accounts, sync or server-side features. Products that need a server are a
   later step.

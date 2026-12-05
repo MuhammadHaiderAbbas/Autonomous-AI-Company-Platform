@@ -28,7 +28,9 @@ from app.audit import audit
 from app.build.github import GitHubError
 from app.config import get_settings
 from app.db import Scope, new_session
+from app.memory import store as memory_store
 from app.models import Agent, AgentMessage, Approval, Company, Task
+from app.orchestration import tools
 from app.research.sources import ResearchClient, ResearchError
 from app.revenue.stripe import StripeError
 
@@ -247,10 +249,27 @@ class TaskContext:
     research: ResearchClient
     tokens_used: int = 0
     notes: list[str] = field(default_factory=list)
+    memories_used: list[str] = field(default_factory=list)
+    _memory_block: str | None = None
 
     @property
     def settings(self) -> dict[str, Any]:
         return company_settings(self.company)
+
+    def can(self, tool: str) -> bool:
+        return tools.has_tool(self.agent, tool)
+
+    async def memory(self, prompt: str) -> str:
+        """The company memories relevant to this task, once per task, for agents with the memory.read tool."""
+        if self._memory_block is None:
+            self._memory_block = ""
+            if self.can("memory.read"):
+                query = f"{self.task.title}\n{self.task.objective}\n{prompt[:2000]}"
+                found = await memory_store.search(self.company.id, query, limit=get_settings().memory_prompt_items,
+                                                  exclude_task_id=self.task.id, mark_used=True)
+                self.memories_used = [str(m["id"]) for m in found]
+                self._memory_block = memory_store.format_for_prompt(found)
+        return self._memory_block
 
     def session(self) -> AsyncSession:
         return new_session(Scope(company_id=self.company.id))
@@ -278,9 +297,12 @@ class TaskContext:
                 "\n\nA previous attempt at this task was rejected with this error. Avoid repeating it:\n"
                 + self.task.error[:1000]
             )
+        memory = await self.memory(prompt)
+        if memory:
+            prompt = f"{memory}\n\n{prompt}"
         tier = self.agent.model_tier
         request = LLMRequest(
-            system=self.agent.system_prompt,
+            system=f"{self.agent.system_prompt}\n\n{tools.describe(self.agent)}",
             prompt=prompt,
             output_schema=strict_schema(output_model),
             max_tokens=max_tokens,
@@ -379,6 +401,11 @@ class Engine:
             spec = TASK_KINDS.get(task.kind)
             if spec is None:
                 raise TaskFailure(f"Unknown task kind '{task.kind}'")
+            missing = tools.missing_tools(agent, task.kind)
+            if missing:
+                names = ", ".join(f"'{tools.TOOLS[t].name}'" for t in missing)
+                raise TaskFailure(f"{agent.name} ({agent.title}) is not allowed to use {names}, which this task "
+                                  "needs. Give it back on the Organisation page, then approve this to retry.")
             finalize = await spec.handler(ctx)
             async with ctx.session() as session:
                 output = await finalize(session)
@@ -417,6 +444,8 @@ class Engine:
         task.status = "succeeded"
         checks = (task.output or {}).get("checks")  # times a deferred task waited (e.g. polls of CI)
         task.output = {**output, "checks": checks} if checks else output
+        if ctx.memories_used:
+            task.output = {**task.output, "memories_used": ctx.memories_used}
         task.error = None
         task.completed_at = now()
         task.locked_by = None
@@ -428,7 +457,8 @@ class Engine:
         audit(session, action="task.completed", company_id=task.company_id, actor_type="agent", actor_id=agent.id,
               actor_name=agent.name, resource_type="task", resource_id=task.id,
               summary=f"{agent.name} completed: {task.title}",
-              metadata={"tokens_used": ctx.tokens_used, "simulated": "simulated" in ctx.notes})
+              metadata={"tokens_used": ctx.tokens_used, "simulated": "simulated" in ctx.notes,
+                        "memories_used": len(ctx.memories_used)})
 
     async def _defer(self, task_id: uuid.UUID, company_id: uuid.UUID, exc: Defer) -> None:
         async with new_session(Scope(company_id=company_id)) as session:

@@ -16,9 +16,22 @@ from fastapi.staticfiles import StaticFiles
 from sqlalchemy import text
 
 from app import __version__
-from app.api import approvals, auth, builds, companies, events, launches, public, revenue, system, workspace
+from app.api import (
+    approvals,
+    auth,
+    builds,
+    companies,
+    events,
+    launches,
+    memory,
+    public,
+    revenue,
+    system,
+    workspace,
+)
 from app.config import get_settings
 from app.db import Scope, dispose_engine, new_session
+from app.memory import store as _memory_store  # noqa: F401 - registers the hook that remembers decisions
 from app.orchestration.worker import notify_work
 
 log = logging.getLogger("acos")
@@ -103,7 +116,7 @@ def create_app() -> FastAPI:
 
     routers = (auth.router, companies.router, workspace.router, approvals.router, events.router, system.router,
                builds.integrations, builds.builds, launches.router, public.router, revenue.integrations,
-               revenue.router)
+               revenue.router, memory.router)
     for router in routers:
         app.include_router(router, prefix="/api/v1")
     if settings.static_dir:

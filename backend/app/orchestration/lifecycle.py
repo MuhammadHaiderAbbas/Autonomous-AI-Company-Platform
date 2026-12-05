@@ -14,6 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.audit import audit
 from app.config import get_settings
 from app.db import Scope, set_scope
+from app.memory.store import remember
 from app.models import Approval, Build, Company, Product, PullRequest, Task
 from app.orchestration.bootstrap import create_founding_team
 from app.orchestration.engine import LimitExceeded, enqueue, find_agent
@@ -212,10 +213,28 @@ async def resolve_approval(
                                       feedback=note or "")
         _resume(company)
 
+    await _remember_resolution(session, approval, company, user_id, approve, note)
     audit(session, action=f"approval.{approval.status}", company_id=company.id, actor_type="user",
           actor_id=user_id, actor_name="Owner", resource_type="approval", resource_id=approval.id,
           summary=f"{approval.status.capitalize()}: {approval.title}")
     return approval
+
+
+async def _remember_resolution(session: AsyncSession, approval: Approval, company: Company, user_id: uuid.UUID,
+                               approve: bool, note: str | None) -> None:
+    """The owner's decisions are the clearest signal a company gets, so its memory keeps them: a note as the
+    owner's feedback, and a rejection without one as a fact."""
+    verdict = "approved" if approve else "rejected"
+    note = (note or "").strip()
+    if note:
+        await remember(session, company_id=company.id, kind="feedback", source="owner",
+                       title=f"Owner {verdict}: {approval.title}", content=note, ref_type="approval",
+                       ref_id=approval.id, dedupe_key=f"approval:{approval.id}", importance=4, created_by=user_id)
+    elif not approve:
+        await remember(session, company_id=company.id, kind="outcome", source="platform",
+                       title=f"Owner rejected: {approval.title}",
+                       content=(approval.description or "").strip() or "Rejected without a note.",
+                       ref_type="approval", ref_id=approval.id, dedupe_key=f"approval:{approval.id}", importance=3)
 
 
 async def _build_pr(session: AsyncSession, payload: dict) -> PullRequest:

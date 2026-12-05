@@ -45,7 +45,8 @@ class Settings(BaseSettings):
     allow_privileged_db_role: bool = False
 
     # AI routing. Each route is a comma-separated fallback chain of provider:model entries.
-    # Providers: anthropic, openai, openai_compatible, ollama, mock.
+    # Providers: anthropic, openai, gemini, groq, openai_compatible, ollama, mock.
+    # 'auto': every provider whose key is set (Anthropic, then Gemini, then Groq), or simulation without one.
     ai_route_strategic: str = "mock:mock-strategic"
     ai_route_economy: str = "mock:mock-economy"
     usd_to_gbp: float = 0.80
@@ -54,13 +55,26 @@ class Settings(BaseSettings):
 
     anthropic_api_key: str | None = None
     openai_api_key: str | None = None
+    # Free tiers that need only a free key (no card): Google AI Studio (Gemini) and Groq. They are recorded at no
+    # cost while AI_FREE_TIER is true; set it to false (and add prices) if you enable paid billing on those accounts.
+    gemini_api_key: str | None = None
+    groq_api_key: str | None = None
+    ai_free_tier: bool = True
+    # How long to wait and retry when a provider says "too many requests" before trying the next model in the route.
+    ai_rate_limit_wait_seconds: float = 65
     openai_compatible_base_url: str | None = None
     openai_compatible_api_key: str | None = None
     ollama_base_url: str = "http://localhost:11434"
     ai_request_timeout_seconds: float = 300
 
+    # Company memory (docs/MEMORY.md): 'local' (hashed words, free and offline) or an embedding model such as
+    # 'gemini:gemini-embedding-001', 'ollama:nomic-embed-text' or 'openai:text-embedding-3-small'.
+    memory_embeddings: str = "local"
+    # How many memories an agent with the memory.read tool sees with each task.
+    memory_prompt_items: int = 6
+
     # Market research sources
-    research_providers: str = "hackernews,github,stackexchange"
+    research_providers: str = "hackernews,github,stackexchange,github_issues,npm"
     github_token: str | None = None
     research_timeout_seconds: float = 15
     research_results_per_query: int = 6

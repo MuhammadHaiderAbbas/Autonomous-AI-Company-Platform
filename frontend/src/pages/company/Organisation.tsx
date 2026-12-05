@@ -1,9 +1,9 @@
 import { useState, type FormEvent } from "react";
-import { Bot, Crown, Plus } from "lucide-react";
+import { Bot, Crown, Plus, Wrench } from "lucide-react";
 import { api } from "../../lib/api";
-import { useAction, useAgents, useDepartments, useMessages } from "../../lib/queries";
+import { useAction, useAgents, useDepartments, useMessages, useTools } from "../../lib/queries";
 import { ago, humanize, isSimulated, stripSim } from "../../lib/format";
-import type { Agent } from "../../lib/types";
+import type { Agent, Tool } from "../../lib/types";
 import { Badge, Button, Card, ErrorNote, Field, List, SimBadge, Spinner, cx, inputClass } from "../../components/ui";
 import { useCompanyId } from "../../components/CompanyLayout";
 
@@ -24,6 +24,61 @@ function AgentNode({ agent, selected, onSelect }: { agent: Agent; selected: bool
         {agent.tasks_failed > 0 && <span className="text-amber-400">{agent.tasks_failed} failed</span>}
       </div>
     </button>
+  );
+}
+
+const RISK_TONE: Record<Tool["risk"], string> = { low: "", medium: "pending", high: "failed" };
+
+function AgentTools({ agent, companyId }: { agent: Agent; companyId: string }) {
+  const registry = useTools(companyId);
+  const update = useAction((tools: string[] | null) =>
+    api<Agent>(`/companies/${companyId}/agents/${agent.id}`, { method: "PATCH", body: { tools } }), companyId);
+  const granted = new Set(agent.tools);
+  const toggle = (key: string) => {
+    const next = granted.has(key) ? agent.tools.filter((t) => t !== key) : [...agent.tools, key];
+    update.mutate(next);
+  };
+  return (
+    <div className="mt-4">
+      <div className="mb-1 flex items-center gap-2 text-[11px] font-medium uppercase tracking-wider text-slate-500">
+        <Wrench className="size-3.5" /> Tools
+        <span className="normal-case tracking-normal text-slate-500">
+          {agent.tools_customised ? "· set by you" : "· the role's defaults"}
+        </span>
+        {agent.tools_customised && (
+          <button className="ml-auto normal-case tracking-normal text-indigo-300 hover:text-indigo-200 disabled:opacity-50"
+            disabled={update.isPending} onClick={() => update.mutate(null)}>
+            Reset to defaults
+          </button>
+        )}
+      </div>
+      <p className="mb-2 text-xs text-slate-500">
+        Work that needs a tool this agent does not have stops and comes to you as an approval, whatever its prompt says.
+      </p>
+      <ErrorNote error={update.error ?? registry.error} />
+      {registry.isLoading ? <Spinner /> : (
+        <ul className="space-y-1.5">
+          {(registry.data ?? []).map((tool) => (
+            <li key={tool.key}>
+              <label className="flex cursor-pointer items-start gap-2.5 rounded-lg bg-slate-950/40 p-2 hover:bg-slate-950/70">
+                <input type="checkbox" className="mt-0.5 size-4 accent-indigo-500" checked={granted.has(tool.key)}
+                  disabled={update.isPending} onChange={() => toggle(tool.key)} />
+                <span className="min-w-0 flex-1">
+                  <span className="flex flex-wrap items-center gap-2 text-sm text-slate-200">
+                    {tool.name}
+                    {tool.risk !== "low" && <Badge tone={RISK_TONE[tool.risk]}>{tool.risk} risk</Badge>}
+                  </span>
+                  <span className="block text-xs text-slate-500">{tool.description}</span>
+                  {tool.task_kinds.length > 0 && (
+                    <span className="mt-0.5 block text-[11px] text-slate-600">Needed for: {tool.task_kinds.join(", ")}</span>
+                  )}
+                </span>
+              </label>
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
   );
 }
 
@@ -52,6 +107,7 @@ function AgentDetail({ agent, companyId, agents }: { agent: Agent; companyId: st
         <div className="mb-1 text-[11px] font-medium uppercase tracking-wider text-slate-500">Responsibilities</div>
         <List items={agent.responsibilities} />
       </div>
+      <AgentTools agent={agent} companyId={companyId} />
       <details className="mt-4">
         <summary className="cursor-pointer text-sm text-slate-400 hover:text-slate-200">System prompt</summary>
         <pre className="mt-2 max-h-80 overflow-auto whitespace-pre-wrap rounded-lg bg-slate-950 p-3 text-xs text-slate-300 ring-1 ring-slate-800">{agent.system_prompt}</pre>
@@ -147,7 +203,7 @@ export default function Organisation() {
   const [adding, setAdding] = useState(false);
   if (agents.isLoading || departments.isLoading) return <Spinner />;
   const list = agents.data ?? [];
-  const ceo = list.find((a) => a.level === "executive");
+  const ceo = list.find((a) => a.role === "ceo") ?? list.find((a) => a.level === "executive");
   const current = list.find((a) => a.id === selected) ?? ceo;
 
   return (

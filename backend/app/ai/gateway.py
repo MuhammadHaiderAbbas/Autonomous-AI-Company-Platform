@@ -30,6 +30,8 @@ TIERS = ("strategic", "economy")
 
 def parse_route(route: str) -> list[tuple[str, str]]:
     """'anthropic:claude-opus-5-5,ollama:qwen3:8b' -> [('anthropic', 'claude-opus-5-5'), ('ollama', 'qwen3:8b')]"""
+    if route.strip().lower() == "auto":
+        return []  # valid; resolved per tier by AIGateway.route_for
     chain = []
     for entry in route.split(","):
         entry = entry.strip()
@@ -44,10 +46,28 @@ def parse_route(route: str) -> list[tuple[str, str]]:
     return chain
 
 
+# AUTO routes: the models used for each provider whose key is set, best first. Without any key: simulation.
+AUTO_MODELS: dict[str, dict[str, str]] = {
+    "strategic": {"anthropic": "claude-opus-5-5", "gemini": "gemini-flash-latest", "groq": "openai/gpt-oss-120b"},
+    "economy": {"anthropic": "claude-haiku-5-5", "gemini": "gemini-flash-lite-latest", "groq": "openai/gpt-oss-20b"},
+}
+AUTO_KEYS = {"anthropic": "anthropic_api_key", "gemini": "gemini_api_key", "groq": "groq_api_key"}
+
+
+def auto_route(settings: Settings, tier: str) -> str:
+    """The route 'auto' stands for: every provider with a key, best first, so a failing or rate-limited one gives
+    way to the next. Free-key providers (Gemini, Groq) cost nothing while AI_FREE_TIER is true."""
+    chain = [f"{provider}:{model}" for provider, model in AUTO_MODELS[tier].items()
+             if getattr(settings, AUTO_KEYS[provider])]
+    return ",".join(chain) or f"mock:mock-{tier}"
+
+
 def default_providers(settings: Settings) -> dict[str, AIProvider]:
     return {
         "anthropic": AnthropicProvider(settings),
         "openai": OpenAIProvider(settings),
+        "gemini": OpenAIProvider(settings, preset="gemini"),
+        "groq": OpenAIProvider(settings, preset="groq"),
         "openai_compatible": OpenAIProvider(settings, compatible=True),
         "ollama": OllamaProvider(settings),
         "mock": MockProvider(),
@@ -60,11 +80,13 @@ class AIGateway:
         self.providers = providers if providers is not None else default_providers(self.settings)
 
     def route_for(self, tier: str, override: str | None = None) -> list[tuple[str, str]]:
-        if override:
-            return parse_route(override)
         if tier not in TIERS:
             raise ValueError(f"Unknown model tier '{tier}'")
-        return parse_route(self.settings.ai_route_strategic if tier == "strategic" else self.settings.ai_route_economy)
+        default = self.settings.ai_route_strategic if tier == "strategic" else self.settings.ai_route_economy
+        route = override or default
+        if route.strip().lower() == "auto":
+            route = auto_route(self.settings, tier)
+        return parse_route(route)
 
     def simulation_mode(self) -> bool:
         return all(p == "mock" for tier in TIERS for p, _ in self.route_for(tier))

@@ -7,7 +7,9 @@ from datetime import datetime
 from decimal import Decimal
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, EmailStr, Field
+from pydantic import BaseModel, ConfigDict, EmailStr, Field, model_validator
+
+from app.orchestration import tools as agent_tools
 
 
 class ORM(BaseModel):
@@ -140,6 +142,18 @@ class AgentOut(ORM):
     tasks_failed: int
     created_at: datetime
     last_active_at: datetime | None
+    tools: list[str]  # what the agent may use now: the owner's choice, or its role's defaults
+    tools_customised: bool  # false: the role's defaults
+
+    @model_validator(mode="before")
+    @classmethod
+    def _effective_tools(cls, data: Any) -> Any:
+        if isinstance(data, dict):
+            return data
+        values = {name: getattr(data, name) for name in cls.model_fields if hasattr(data, name)}
+        values["tools"] = agent_tools.agent_tools(data)
+        values["tools_customised"] = data.tools is not None
+        return values
 
 
 class AgentCreate(BaseModel):
@@ -160,6 +174,50 @@ class AgentUpdate(BaseModel):
     model_tier: Literal["strategic", "economy"] | None = None
     model_route: str | None = Field(default=None, max_length=300)
     max_tokens_per_task: int | None = Field(default=None, ge=1000, le=5_000_000)
+    # The tools this agent may use (keys from GET /tools). null: back to its role's defaults.
+    tools: list[str] | None = Field(default=None, max_length=30)
+
+
+class ToolOut(BaseModel):
+    key: str
+    name: str
+    description: str
+    risk: Literal["low", "medium", "high"]
+    task_kinds: list[str]
+    default_roles: list[str]
+
+
+# Memory ----------------------------------------------------------------------------------------------
+
+
+class MemoryOut(ORM):
+    id: uuid.UUID
+    kind: str
+    source: str
+    agent_id: uuid.UUID | None
+    task_id: uuid.UUID | None
+    ref_type: str | None
+    ref_id: uuid.UUID | None
+    title: str
+    content: str
+    importance: int
+    pinned: bool
+    uses: int
+    last_used_at: datetime | None
+    created_at: datetime
+    similarity: float | None = None  # with a search query: how close it is (0 to 1)
+
+
+class MemoryCreate(BaseModel):
+    title: str = Field(min_length=2, max_length=200)
+    content: str = Field(min_length=2, max_length=2000)
+    importance: int = Field(default=4, ge=1, le=5)
+    pinned: bool = False
+
+
+class MemoryUpdate(BaseModel):
+    pinned: bool | None = None
+    importance: int | None = Field(default=None, ge=1, le=5)
 
 
 # Work ------------------------------------------------------------------------------------------------

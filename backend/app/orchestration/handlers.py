@@ -26,6 +26,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.ai.schema_utils import OutputValidationError
 from app.audit import audit
+from app.memory.store import remember_lessons
 from app.models import Agent, Company, Decision, ModelUsage, Opportunity, Product, ResearchSource, Task
 from app.orchestration import outputs as o
 from app.orchestration.build import build_kinds as _build_kinds
@@ -42,10 +43,17 @@ from app.orchestration.launch import launch_kinds as _launch_kinds
 from app.orchestration.revenue import revenue_kinds as _revenue_kinds
 from app.orchestration.scoring import qualify, weighted_score
 from app.orchestration.ship import ship_kinds as _ship_kinds
-from app.research.sources import ResearchError
+from app.research.sources import ResearchError, site
 from app.revenue.ledger import ledger
 
 MAX_QUERIES = 8
+PROVIDER_HELP = {
+    "hackernews": "developer and founder discussions (pain points, launches, complaints)",
+    "github": "existing open-source tools (competition and traction)",
+    "stackexchange": "recurring technical problems people ask about",
+    "github_issues": "open feature requests and bug reports in existing tools, most thumbs-up first (unmet needs)",
+    "npm": "JavaScript packages in the space and their monthly downloads (competition and demand)",
+}
 MAX_SOURCES_IN_PROMPT = 30
 MAX_OPPORTUNITIES = 5
 
@@ -166,10 +174,10 @@ async def research_discover(ctx: TaskContext) -> Finalizer:
         _company_brief(ctx.company)
         + f"\nResearch brief from the CEO:\n{_json(brief.model_dump())}\n"
         f"\nAvailable search providers: {', '.join(providers)}\n"
-        "- hackernews: developer and founder discussions (pain points, launches, complaints)\n"
-        "- github: existing open-source tools (competition and traction)\n"
-        "- stackexchange: recurring technical problems people ask about\n"
-        f"\nTask: propose up to {MAX_QUERIES} short keyword search queries, spread across the providers, that "
+        + "".join(f"- {p}: {PROVIDER_HELP[p]}\n" for p in providers if p in PROVIDER_HELP)
+        + ("(github and github_issues read the same site, so they count as one independent provider)\n"
+           if {"github", "github_issues"} <= set(providers) else "")
+        + f"\nTask: propose up to {MAX_QUERIES} short keyword search queries, spread across the providers, that "
         "will reveal real customer pain and existing competition for the brief's categories.",
         o.ResearchQueries,
         effort="low",
@@ -266,7 +274,7 @@ async def research_discover(ctx: TaskContext) -> Finalizer:
                     evidence.append({"source_id": str(source["id"]), "ref": source["ref"],
                                      "provider": source["provider"], "title": source["title"],
                                      "url": source["url"], "supports": citation.supports})
-            providers_cited = {e["provider"] for e in evidence}
+            providers_cited = {site(e["provider"]) for e in evidence}  # independent sites
             score = weighted_score(proposal.ratings)
             result = qualify(score=score, verified_sources=len(evidence), distinct_providers=len(providers_cited),
                              target_customer=proposal.target_customer, mvp_feasible=proposal.mvp_feasible,
@@ -571,6 +579,9 @@ async def ceo_review(ctx: TaskContext) -> Finalizer:
         company = await _load_company(session, ctx)
         session.add(_decision(ctx, "cycle_review", "End-of-cycle review", review.company_report,
                               review.model_dump()))
+        if ctx.can("memory.write"):
+            await remember_lessons(session, company_id=company.id, agent_id=ctx.agent.id, task_id=ctx.task.id,
+                                   about=f"cycle review ({product.name})"[:150], lessons=review.lessons)
         settings = dict(company.settings or {})
         settings["suggested_next_objective"] = review.next_objective
         company.settings = settings

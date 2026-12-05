@@ -36,8 +36,17 @@ jobs:
       REGISTRATION_CODE: ${{ secrets.REGISTRATION_CODE }}
       ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
       OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
-      AI_ROUTE_STRATEGIC: ${{ vars.AI_ROUTE_STRATEGIC || 'mock:mock-strategic' }}
-      AI_ROUTE_ECONOMY: ${{ vars.AI_ROUTE_ECONOMY || 'mock:mock-economy' }}
+      # Free keys, no card needed (docs/SERVERLESS.md, "Real AI for free"). With 'auto' routes, every provider whose
+      # key is set is used, best first; with no key at all, the agents run on the free simulation.
+      GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+      GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+      AI_FREE_TIER: ${{ vars.AI_FREE_TIER || 'true' }}
+      AI_ROUTE_STRATEGIC: ${{ vars.AI_ROUTE_STRATEGIC || 'auto' }}
+      AI_ROUTE_ECONOMY: ${{ vars.AI_ROUTE_ECONOMY || 'auto' }}
+      MEMORY_EMBEDDINGS: ${{ vars.MEMORY_EMBEDDINGS || 'local' }}
+      RESEARCH_PROVIDERS: ${{ vars.RESEARCH_PROVIDERS || 'hackernews,github,stackexchange,github_issues,npm' }}
+      # Only sent to api.github.com by the GitHub research sources, for their higher search rate limit.
+      GITHUB_TOKEN: ${{ github.token }}
       SUPABASE_URL: ${{ vars.SUPABASE_URL }}
       SUPABASE_PUBLISHABLE_KEY: ${{ vars.SUPABASE_PUBLISHABLE_KEY }}
       ENVIRONMENT: production

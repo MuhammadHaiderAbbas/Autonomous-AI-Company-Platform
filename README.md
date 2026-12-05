@@ -16,7 +16,7 @@ Actions with no server ([serverless mode](docs/SERVERLESS.md)), or connects to y
 
 ![Company overview](docs/screenshots/company.png)
 
-**Version 0.7.0** runs on a small server of your own, or with no server at all:
+**Version 0.8.0** runs on a small server of your own, or with no server at all:
 
 - Owner login; multiple companies, each fully isolated from the others.
 - A gateway that works with several AI providers.
@@ -42,18 +42,26 @@ Actions with no server ([serverless mode](docs/SERVERLESS.md)), or connects to y
 - A server of its own. One command sets up ACOS on a small VPS (free on Oracle Cloud, or about €6 a month on
   Hetzner), with HTTPS, nightly backups and automatic updates, and the agents running all the time. It keeps using
   your Supabase database, so moving from serverless mode loses nothing. See [docs/VPS.md](docs/VPS.md).
-- **New: selling with Stripe.** Connect your own Stripe account with a restricted key. The Finance Director proposes
+- Selling with Stripe. Connect your own Stripe account with a restricted key. The Finance Director proposes
   a one-time offer within the maximum price you set, and you approve it (and can change the price). ACOS then creates
   a Stripe Payment Link and adds a Buy button to the landing page. Revenue is read back from Stripe: paid checkouts
   minus refunds and disputes, with test-mode payments kept apart. See [docs/REVENUE.md](docs/REVENUE.md).
+- **New: memory and tools.** Each company remembers its decisions, outcomes, your feedback on approvals and the
+  lessons its agents draw, and shows each agent what is relevant to its task. You can add notes, pin, search and
+  forget on the new **Memory** page. Each agent has a set of tools (web research, GitHub, publishing, Stripe, memory)
+  that you switch on and off on the Organisation page, and the platform enforces them. Research has two more live
+  sources: GitHub issues and npm. See [docs/MEMORY.md](docs/MEMORY.md).
+- **New: real AI for free.** Free Gemini and Groq keys (no card) work out of the box, also in serverless mode. See
+  [Using real AI models](#using-real-ai-models).
 
 ## What it does
 
 When you press **Start** on a company, its founding team runs one cycle:
 
 1. **Atlas (CEO)** sets the cycle strategy and briefs the research director.
-2. **Scout (Research Director)** generates search queries and fetches live sources from Hacker News, GitHub and Stack
-   Exchange, then proposes opportunities. Each proposal must cite those sources.
+2. **Scout (Research Director)** generates search queries and fetches live sources from Hacker News, GitHub
+   repositories and issues, Stack Exchange and npm, then proposes opportunities. Each proposal must cite those
+   sources.
 3. The **platform** checks each proposal and scores it itself. The score is a weighted sum of eight ratings, and the
    checks cover verified sources, independent providers, target customer, MVP feasibility and critical risks.
 4. **Atlas** selects a qualifying opportunity, or sends research back with a new brief (up to the round limit).
@@ -64,6 +72,10 @@ When you press **Start** on a company, its founding team runs one cycle:
 
 Every step is a task in a queue, every hand-off is a message between agents, and every action lands in an append-only
 audit log. The dashboard shows all of it live.
+
+Every decision is also kept in the company's **memory**. Before each task, an agent with the "Read memory" tool sees
+the memories most relevant to it (and every pinned note), each marked with who wrote it: you, the platform, or an
+agent ([docs/MEMORY.md](docs/MEMORY.md)).
 
 ### Building the product
 
@@ -187,6 +199,11 @@ When a limit is reached, the company **pauses and asks you** through an approval
 
 Agents never see or set their own budget, and the platform enforces the limits itself, not the agents' prompts.
 
+The same goes for **tools**. Each agent has its role's tools until you change them on the Organisation page: web
+research, reading and writing GitHub, merging, publishing on GitHub Pages, selling with Stripe, writing drafts, and
+reading and writing memory. A task that needs a tool its agent lacks stops before it starts and comes to you as an
+approval.
+
 ### Honest numbers
 
 - **AI spend** is recorded per call from real token usage.
@@ -227,6 +244,25 @@ Then create a company and press **Start**.
 
 ## Using real AI models
 
+**Free, with no card: Gemini and Groq**
+
+Get a free key from [Google AI Studio](https://aistudio.google.com/apikey) or the
+[GroqCloud console](https://console.groq.com/keys) (or both), and set:
+
+```dotenv
+GEMINI_API_KEY=...
+GROQ_API_KEY=...
+AI_ROUTE_STRATEGIC=auto
+AI_ROUTE_ECONOMY=auto
+```
+
+`auto` uses every provider whose key is set (Anthropic, then Gemini, then Groq), and the simulation when there is
+none. In serverless mode `auto` is the default, so adding the keys as repository secrets is all it takes. Free tiers
+allow few requests a minute and may use what you send to improve their models; when one is busy, ACOS waits, retries
+once and moves on to the next provider. Details: [docs/SERVERLESS.md](docs/SERVERLESS.md#real-ai-for-free).
+
+**Routes**
+
 Routes are comma-separated fallback chains of `provider:model`, set per tier:
 
 - `strategic`: CEO, product and CTO.
@@ -256,8 +292,10 @@ Credentials:
 
 | Provider | Route example | Configure |
 | --- | --- | --- |
+| Google Gemini (free key) | `gemini:gemini-flash-latest` | `GEMINI_API_KEY`; free while `AI_FREE_TIER=true` |
+| Groq (free key) | `groq:openai/gpt-oss-120b` | `GROQ_API_KEY`; free while `AI_FREE_TIER=true` |
 | OpenAI | `openai:<model>` | `OPENAI_API_KEY`, plus a price in `MODEL_PRICES_JSON` |
-| Any OpenAI-compatible API (OpenRouter, Groq, vLLM, LM Studio…) | `openai_compatible:<model>` | `OPENAI_COMPATIBLE_BASE_URL`, `OPENAI_COMPATIBLE_API_KEY`, plus a price |
+| Any OpenAI-compatible API (OpenRouter, Together, vLLM, LM Studio…) | `openai_compatible:<model>` | `OPENAI_COMPATIBLE_BASE_URL`, `OPENAI_COMPATIBLE_API_KEY`, plus a price |
 | Ollama (free, local) | `ollama:qwen3:8b` | `OLLAMA_BASE_URL` |
 
 Mixing providers is how you keep costs down. For example, a free local model with Claude as the fallback:
@@ -524,8 +562,10 @@ See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the design, the threat mode
 ```
 backend/              FastAPI API, worker, orchestration, AI gateway (Python, uv)
   app/api/            HTTP endpoints
-  app/ai/             AI gateway, providers (anthropic, openai, ollama, mock), pricing
-  app/orchestration/  task engine, agent handlers (research, build, launch, ship), company lifecycle, worker
+  app/ai/             AI gateway, providers (anthropic, openai, gemini, groq, ollama, mock), pricing
+  app/memory/         company memory: storing, embedding and finding what is relevant to a task
+  app/orchestration/  task engine, agent handlers (research, build, launch, ship), agents' tools (tools.py),
+                      company lifecycle, worker
   app/build/          GitHub client, repository scaffold and CI templates (web.py for apps), change validation
   app/launch/         landing-page template, published-app security (app_site.py), public endpoint guards, metrics
   app/research/       live research sources
@@ -533,14 +573,14 @@ backend/              FastAPI API, worker, orchestration, AI gateway (Python, uv
   app/serverless.py   the agents' runner for serverless mode (GitHub Actions + Supabase)
   app/set_password.py set an owner's password from the command line
   migrations/         Alembic migrations (schema, RLS policies, audit triggers)
-  tests/              isolation, lifecycle, build, launch, ship, serverless, revenue, gateway and provider
-                      tests; fake_github.py, fake_supabase.py and fake_stripe.py
+  tests/              isolation, lifecycle, build, launch, ship, serverless, revenue, memory and tools, research
+                      source, gateway and provider tests; fake_github.py, fake_supabase.py and fake_stripe.py
 frontend/             React dashboard (Vite, TypeScript, Tailwind)
 site/                 the ACOS homepage, published with the dashboard by .github/workflows/pages.yml
 deploy/               database init script for Docker
   vps/                the VPS install: setup.sh, compose.yml, Caddyfile, backup, restore and update scripts
 docs/                 architecture notes, deployment guides (DEPLOY.md, SERVERLESS.md, VPS.md), selling with
-                      Stripe (REVENUE.md) and screenshots
+                      Stripe (REVENUE.md), memory and tools (MEMORY.md) and screenshots
 Dockerfile            single-service image (dashboard + API + worker) for free hosting
 render.yaml           Render blueprint
 .github/workflows/    CI, the image for VPS installs, Render deploys, the website, and the serverless Agents runner
@@ -561,6 +601,8 @@ render.yaml           Render blueprint
 6. ~~**Revenue:** payment integrations (e.g. Stripe), with revenue recorded only from verified payment events.~~
    Done in v0.7 ([selling with Stripe](docs/REVENUE.md)): one-time offers through Payment Links, with revenue read
    back from Stripe. Subscriptions and delivering what was bought are later steps.
-7. **Memory and tools:** vector memory per company, more research sources, per-agent tool permissions.
+7. ~~**Memory and tools:** vector memory per company, more research sources, per-agent tool permissions.~~ Done in
+   v0.8 ([docs/MEMORY.md](docs/MEMORY.md)), with embeddings stored in PostgreSQL arrays so no extension is needed.
+   Agents that write their own tools, and tools reaching beyond the platform's integrations, are later steps.
 8. **Scale:** a separate migration-owner database role, shared rate limits across instances, and multiple workers
    per company.

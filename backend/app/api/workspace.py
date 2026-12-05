@@ -21,6 +21,7 @@ from app.models import (
     ResearchSource,
     Task,
 )
+from app.orchestration import tools as agent_tools
 from app.orchestration.bootstrap import system_prompt
 from app.orchestration.engine import TaskFailure, enqueue
 from app.schemas import (
@@ -37,6 +38,7 @@ from app.schemas import (
     ProductOut,
     SourceOut,
     TaskOut,
+    ToolOut,
 )
 
 router = APIRouter(prefix="/companies/{company_id}", tags=["workspace"])
@@ -96,13 +98,35 @@ async def update_agent(agent_id: uuid.UUID, body: AgentUpdate, ctx: CompanyConte
         except ValueError as exc:
             raise HTTPException(422, str(exc)) from exc
     changes = body.model_dump(exclude_unset=True)
+    if "tools" in changes:
+        before = agent_tools.agent_tools(agent)
+        try:
+            agent.tools = agent_tools.normalise(changes.pop("tools")) if body.tools is not None else None
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from exc
+        after = agent_tools.agent_tools(agent)
+        added, removed = [t for t in after if t not in before], [t for t in before if t not in after]
+        what = "back to the role's defaults" if agent.tools is None else "changed"
+        audit(ctx.session, action="agent.tools_changed", company_id=ctx.company.id, actor_type="user",
+              actor_id=ctx.user_id, actor_name="Owner", resource_type="agent", resource_id=agent.id,
+              summary=f"{agent.name}'s tools {what}"
+                      + (f"; allowed: {', '.join(added)}" if added else "")
+                      + (f"; taken away: {', '.join(removed)}" if removed else ""),
+              metadata={"tools": after, "added": added, "removed": removed, "customised": agent.tools is not None})
     for key, value in changes.items():
         setattr(agent, key, value)
-    audit(ctx.session, action="agent.updated", company_id=ctx.company.id, actor_type="user", actor_id=ctx.user_id,
-          actor_name="Owner", resource_type="agent", resource_id=agent.id,
-          summary=f"Updated {agent.name}: {', '.join(changes)}", metadata={k: str(v) for k, v in changes.items()})
+    if changes:
+        audit(ctx.session, action="agent.updated", company_id=ctx.company.id, actor_type="user",
+              actor_id=ctx.user_id, actor_name="Owner", resource_type="agent", resource_id=agent.id,
+              summary=f"Updated {agent.name}: {', '.join(changes)}", metadata={k: str(v) for k, v in changes.items()})
     await ctx.session.commit()
     return agent
+
+
+@router.get("/tools", response_model=list[ToolOut])
+async def tools(ctx: CompanyContext = Depends(company_context)):
+    """Every tool an agent can be allowed, which tasks need it, and which roles have it by default."""
+    return agent_tools.registry()
 
 
 @router.get("/messages", response_model=list[MessageOut])

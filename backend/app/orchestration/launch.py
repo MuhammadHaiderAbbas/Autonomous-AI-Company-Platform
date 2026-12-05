@@ -34,6 +34,7 @@ from app.build.repo import repo_name
 from app.config import get_settings
 from app.launch import metrics as launch_metrics
 from app.launch.site import render_site
+from app.memory.store import remember_lessons
 from app.models import (
     Agent,
     Approval,
@@ -544,6 +545,9 @@ async def launch_review(ctx: TaskContext) -> Finalizer:
             decision={"recommendation": recommendation, "visits": facts["visits"], "signups": facts["signups"],
                       "signup_goal": record.signup_goal},
         ))
+        if ctx.can("memory.write"):
+            await remember_lessons(session, company_id=company.id, agent_id=ctx.agent.id, task_id=ctx.task.id,
+                                   about=f"launch of {product.name}"[:150], lessons=review.lessons)
         await _finish(session, ctx, company)
         return {"summary": review.summary, "recommendation": recommendation}
 

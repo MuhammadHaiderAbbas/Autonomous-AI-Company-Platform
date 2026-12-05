@@ -7,8 +7,21 @@ from datetime import UTC, date, datetime
 from decimal import Decimal
 from typing import Any
 
-from sqlalchemy import BigInteger, Boolean, Date, DateTime, ForeignKey, Integer, Numeric, String, Text, func
-from sqlalchemy.dialects.postgresql import JSONB, UUID
+from sqlalchemy import (
+    BigInteger,
+    Boolean,
+    Date,
+    DateTime,
+    Float,
+    ForeignKey,
+    Integer,
+    Numeric,
+    SmallInteger,
+    String,
+    Text,
+    func,
+)
+from sqlalchemy.dialects.postgresql import ARRAY, JSONB, UUID
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
 
@@ -90,6 +103,8 @@ class Agent(Base):
     responsibilities: Mapped[list[str]] = mapped_column(JSONB, server_default="[]")
     status: Mapped[str] = mapped_column(String(30), server_default="idle")
     max_tokens_per_task: Mapped[int] = mapped_column(Integer, server_default="200000")
+    # The tools the owner allows this agent; None: its role's defaults (app/orchestration/tools.py).
+    tools: Mapped[list[str] | None] = mapped_column(JSONB)
     tasks_completed: Mapped[int] = mapped_column(Integer, server_default="0")
     tasks_failed: Mapped[int] = mapped_column(Integer, server_default="0")
     created_at: Mapped[datetime] = _created()
@@ -491,6 +506,31 @@ class PaymentAdjustment(Base):
     status: Mapped[str] = mapped_column(String(40))
     occurred_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class Memory(Base):
+    """Something the company should remember: an owner's note, a decision, an outcome or an agent's lesson."""
+
+    __tablename__ = "memories"
+    id: Mapped[uuid.UUID] = _uuid_pk()
+    company_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("companies.id"))
+    kind: Mapped[str] = mapped_column(String(20))  # note | feedback | decision | outcome | lesson
+    source: Mapped[str] = mapped_column(String(10))  # owner | platform | agent
+    agent_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
+    task_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
+    ref_type: Mapped[str | None] = mapped_column(String(30))
+    ref_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
+    dedupe_key: Mapped[str | None] = mapped_column(String(120))
+    title: Mapped[str] = mapped_column(String(200))
+    content: Mapped[str] = mapped_column(Text)
+    importance: Mapped[int] = mapped_column(SmallInteger, server_default="3")
+    pinned: Mapped[bool] = mapped_column(Boolean, server_default="false")
+    embedding: Mapped[list[float] | None] = mapped_column(ARRAY(Float(precision=24)))
+    embedding_model: Mapped[str | None] = mapped_column(String(100))
+    uses: Mapped[int] = mapped_column(Integer, server_default="0")
+    last_used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    created_by: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), ForeignKey("users.id"))
+    created_at: Mapped[datetime] = _created()
 
 
 # --- Serverless mode (migration 0005, docs/SERVERLESS.md) ---------------------------------------------------------

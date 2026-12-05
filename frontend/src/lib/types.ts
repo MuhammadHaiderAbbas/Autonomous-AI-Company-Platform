@@ -45,6 +45,38 @@ export interface Agent {
   tasks_failed: number;
   created_at: string;
   last_active_at: string | null;
+  /** The tools this agent may use now: the owner's choice, or its role's defaults. */
+  tools: string[];
+  tools_customised: boolean;
+}
+
+export interface Tool {
+  key: string;
+  name: string;
+  description: string;
+  risk: "low" | "medium" | "high";
+  task_kinds: string[];
+  default_roles: string[];
+}
+
+export type MemoryKind = "note" | "feedback" | "decision" | "outcome" | "lesson";
+
+export interface Memory {
+  id: string;
+  kind: MemoryKind;
+  source: "owner" | "platform" | "agent";
+  agent_id: string | null;
+  task_id: string | null;
+  ref_type: string | null;
+  ref_id: string | null;
+  title: string;
+  content: string;
+  importance: number;
+  pinned: boolean;
+  uses: number;
+  last_used_at: string | null;
+  created_at: string;
+  similarity: number | null;
 }
 
 export interface Department {

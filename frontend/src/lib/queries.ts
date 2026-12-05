@@ -16,6 +16,8 @@ import type {
   GlobalOverview,
   Launch,
   LaunchMetrics,
+  Memory,
+  MemoryKind,
   Message,
   Opportunity,
   Product,
@@ -25,6 +27,7 @@ import type {
   StripeIntegration,
   SystemStatus,
   Task,
+  Tool,
 } from "./types";
 
 export const keys = {
@@ -88,6 +91,13 @@ export const useRevenue = (id: string) =>
     ...companyQuery<RevenueReport>(id, "/revenue"),
     refetchInterval: (q) => (q.state.data?.offers.some((o) => o.status === "creating") ? 4000 : 30000),
   });
+export const useTools = (id: string) => useQuery(companyQuery<Tool[]>(id, "/tools"));
+export function useMemories(id: string, q: string, kind: MemoryKind | "") {
+  // Fully percent-encoded (not URLSearchParams' "+"): serverless mode's cache only allows a few characters in a path.
+  const encoded = encodeURIComponent(q.trim()).replace(/[!'()*]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`);
+  const params = [encoded && `q=${encoded}`, kind && `kind=${kind}`].filter(Boolean);
+  return useQuery(companyQuery<Memory[]>(id, `/memory${params.length ? `?${params.join("&")}` : ""}`));
+}
 export const useCompanyApprovals = (id: string) => useQuery(companyQuery<Approval[]>(id, "/approvals"));
 export const useFinance = (id: string) => useQuery(companyQuery<FinanceReport>(id, "/finance"));
 export const useMessages = (id: string) => useQuery(companyQuery<Message[]>(id, "/messages"));

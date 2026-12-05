@@ -20,7 +20,7 @@ CRITERIA_WEIGHTS: dict[str, float] = {
     "security_legal_risk": 0.05,
 }
 
-ResearchProvider = Literal["hackernews", "github", "stackexchange"]
+ResearchProvider = Literal["hackernews", "github", "stackexchange", "github_issues", "npm"]
 
 
 class ResearchBrief(BaseModel):
@@ -173,12 +173,17 @@ class FinanceReview(BaseModel):
     recommendations: list[str]
 
 
+LESSONS_HELP = ("1-3 lessons for the company's later work, each one sentence and specific to what happened "
+                "(they are saved in the company memory). Empty if there is nothing new to learn.")
+
+
 class CycleReview(BaseModel):
     company_report: str
     achievements: list[str]
     open_risks: list[str]
     next_objective: str
     recommended_next_phase: str
+    lessons: list[str] = Field(description=LESSONS_HELP)
 
 
 # --- Build phase -------------------------------------------------------------------------------------
@@ -312,6 +317,7 @@ class LaunchReview(BaseModel):
     recommendation: Literal["keep_promoting", "revise_page", "build_app", "stop"]
     next_actions: list[str]
     copy_suggestions: list[str]
+    lessons: list[str] = Field(description=LESSONS_HELP)
 
 
 class AppInvite(BaseModel):

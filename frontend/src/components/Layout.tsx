@@ -61,7 +61,7 @@ export default function Layout() {
         </div>
         <div className="leading-tight">
           <div className="text-sm font-semibold text-slate-50">ACOS</div>
-          <div className="text-[11px] text-slate-500">v0.7.0</div>
+          <div className="text-[11px] text-slate-500">v0.8.0</div>
         </div>
       </div>
       <div className="space-y-0.5">

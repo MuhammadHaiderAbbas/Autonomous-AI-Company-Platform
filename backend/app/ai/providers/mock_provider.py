@@ -229,6 +229,8 @@ class MockProvider:
             open_risks=[SIM + "No customer interviews yet"],
             next_objective=SIM + f"Build the {h.get('product_name')} MVP and validate with 5 design partners.",
             recommended_next_phase="build",
+            lessons=[SIM + f"Opportunities with sources from several providers qualified faster; "
+                           f"{h.get('product_name')} was chosen on that evidence."],
         )
 
     # --- build phase --------------------------------------------------------------------------------
@@ -417,6 +419,7 @@ class MockProvider:
             recommendation="build_app" if signups >= goal else "keep_promoting",
             next_actions=[SIM + "Post the remaining launch drafts", SIM + "Reply to every waitlist message"],
             copy_suggestions=[SIM + "Name the alert channels in the subheadline"],
+            lessons=[SIM + f"With {visits} visits, launch posts matter more than page copy right now."],
         )
 
     # --- ship phase ---------------------------------------------------------------------------------

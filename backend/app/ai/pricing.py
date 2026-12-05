@@ -31,6 +31,8 @@ ANTHROPIC_PRICES: dict[str, tuple[float, float]] = {
 LONG_PROMPT_PRICES = {"claude-haiku-5-5": (100_000, (0.50, 2.50))}
 
 FREE_PROVIDERS = {"mock", "ollama"}
+# Free API keys (no card): free while AI_FREE_TIER is true. A price in MODEL_PRICES_JSON wins, for paid accounts.
+FREE_TIER_PROVIDERS = {"gemini", "groq"}
 
 
 def price_for(settings: Settings, provider: str, model: str, input_tokens: int = 0) -> tuple[float, float]:
@@ -40,6 +42,8 @@ def price_for(settings: Settings, provider: str, model: str, input_tokens: int =
     extra = settings.extra_model_prices
     if f"{provider}:{model}" in extra:
         return extra[f"{provider}:{model}"]
+    if provider in FREE_TIER_PROVIDERS and settings.ai_free_tier:
+        return (0.0, 0.0)
     if provider == "anthropic" and model in ANTHROPIC_PRICES:
         if model in LONG_PROMPT_PRICES and input_tokens > LONG_PROMPT_PRICES[model][0]:
             return LONG_PROMPT_PRICES[model][1]

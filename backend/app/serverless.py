@@ -44,7 +44,8 @@ API_PREFIX = "/api/v1"
 USER_PATHS = ("/auth/me", "/companies", "/approvals", "/system/overview", "/system/status", "/integrations/github",
               "/integrations/stripe")
 COMPANY_PATHS = ("", "/overview", "/agents", "/approvals", "/audit", "/builds", "/decisions", "/departments",
-                 "/finance", "/launches", "/messages", "/opportunities", "/products", "/revenue", "/sources", "/tasks")
+                 "/finance", "/launches", "/memory", "/messages", "/opportunities", "/products", "/revenue", "/sources",
+                 "/tasks", "/tools")
 LAUNCH_PATHS = ("/metrics?days=30", "/signups", "/drafts", "/preview")
 # The same rule as acos_dashboard_path_ok() in migration 0005, checked again here.
 PATH_RE = re.compile(r"^/[A-Za-z0-9/_.,=&%?:~-]*$")

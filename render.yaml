@@ -35,3 +35,8 @@ services:
         value: mock:mock-economy
       - key: ANTHROPIC_API_KEY
         sync: false
+      # Free keys, no card (docs/SERVERLESS.md, "Real AI for free"); set the routes to 'auto' to use them.
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: GROQ_API_KEY
+        sync: false

@@ -110,7 +110,12 @@ Go to **GitHub → Settings → Secrets and variables → Actions → Secrets**:
 | `DATABASE_URL` | The address from step 2 |
 | `SECRETS_KEY` | A random value (`openssl rand -hex 32`). It encrypts the GitHub token and the Stripe key you connect in the dashboard. Keep it: changing it means reconnecting them |
 | `REGISTRATION_CODE` | A long random phrase. You type it once in the dashboard to link your account |
-| `ANTHROPIC_API_KEY` | Optional: to use real AI models (see below). Without one, agents produce clearly labelled simulated output |
+| `GEMINI_API_KEY` | Optional, free: real AI with no card. See [Real AI for free](#real-ai-for-free) |
+| `GROQ_API_KEY` | Optional, free: a second free provider, used when the first is busy. Same section |
+| `ANTHROPIC_API_KEY` | Optional, paid: Claude models, used first when set |
+
+With none of the AI keys, the agents run on the free simulation: clearly labelled simulated output, so you can try
+every screen. Research is always live.
 
 ### 4. Add the repository variables
 
@@ -120,7 +125,10 @@ Go to **GitHub → Settings → Secrets and variables → Actions → Variables*
 | --- | --- |
 | `SUPABASE_URL` | `https://<project-ref>.supabase.co` (Supabase → Project Settings → Data API) |
 | `SUPABASE_PUBLISHABLE_KEY` | The publishable key (`sb_publishable_…`, Supabase → Project Settings → API Keys). It is meant to be public |
-| `AI_ROUTE_STRATEGIC`, `AI_ROUTE_ECONOMY` | Optional, for real models, e.g. `anthropic:claude-opus-5-5` and `anthropic:claude-haiku-5-5`. The default is the free simulation |
+| `AI_ROUTE_STRATEGIC`, `AI_ROUTE_ECONOMY` | Optional. The default, `auto`, uses every AI key you added in step 3 (Anthropic, then Gemini, then Groq), and the simulation when there is none. Or name models yourself, e.g. `gemini:gemini-flash-latest,groq:openai/gpt-oss-120b` |
+| `AI_FREE_TIER` | Optional; defaults to `true`, which records Gemini and Groq calls at no cost. Set `false`, and add prices in `MODEL_PRICES_JSON`, if you turn on paid billing for those keys |
+| `MEMORY_EMBEDDINGS` | Optional; defaults to `local` (free, matches words). `gemini:gemini-embedding-001` matches meaning, with the Gemini key. See [MEMORY.md](MEMORY.md) |
+| `RESEARCH_PROVIDERS` | Optional; defaults to all five: `hackernews,github,stackexchange,github_issues,npm` |
 | `DATABASE_SCHEMA` | Optional; defaults to `acos` |
 
 Leave `ACOS_URL` unset. Setting `SUPABASE_URL` is what switches on the Agents workflow and serverless mode for the
@@ -180,6 +188,54 @@ Everything works as on a server:
   minutes, or sooner when you press **Read now** on the Revenue page (which starts a run if none is going).
 
 Landing pages and apps published from now on send their signups and counts to Supabase.
+
+## Real AI for free
+
+Two providers give a free API key without a card. Add either or both as repository secrets (step 3); with the default
+`auto` routes the agents use them at once, from the next run.
+
+| Provider | Where to get the key | Secret |
+| --- | --- | --- |
+| Google Gemini | [Google AI Studio](https://aistudio.google.com/apikey): sign in, **Create API key** | `GEMINI_API_KEY` |
+| Groq | [GroqCloud console](https://console.groq.com/keys): sign up, **Create API Key** | `GROQ_API_KEY` |
+
+With both, each request goes to Gemini first and to Groq when Gemini fails or is busy. The models are:
+
+| Tier | Gemini | Groq |
+| --- | --- | --- |
+| Strategic (CEO, product, CTO) | `gemini-flash-latest` | `openai/gpt-oss-120b` |
+| Economy (research, finance, engineering, growth, support) | `gemini-flash-lite-latest` | `openai/gpt-oss-20b` |
+
+Before you rely on them:
+
+- **Free tiers are small and change.** They allow a limited number of requests a minute and a day, which the providers
+  set and change. When a provider answers "too many requests", ACOS waits a minute (`AI_RATE_LIMIT_WAIT_SECONDS`),
+  tries once more, then moves to the next model in the route; if none can answer, the task is retried later. A full
+  research cycle makes about 8 requests, a build more.
+- **Read each provider's terms.** Free tiers may let the provider use what you send to improve its models. Don't put
+  anything confidential in company objectives or notes.
+- **Model names change.** If a run reports that a model was not found, set `AI_ROUTE_STRATEGIC` and
+  `AI_ROUTE_ECONOMY` (step 4) to models the provider lists now, as `gemini:<model>` or `groq:<model>`.
+- **Quality varies.** Free models are smaller than paid ones. The platform's checks still apply: every answer must
+  match its schema, research must cite stored sources, and you approve merges, publishing and selling.
+- **Cost tracking.** Calls are recorded with their tokens at a cost of 0 while `AI_FREE_TIER` is `true`. The company AI
+  budget only limits paid models.
+
+## Go-live checklist
+
+Everything above, in order. Nothing to buy; each step is free.
+
+1. Supabase SQL editor: the [setup SQL](#appendix-setup-sql) has been run (step 1), and `acos_app` has a password
+   (step 2).
+2. GitHub secrets: `DATABASE_URL`, `SECRETS_KEY`, `REGISTRATION_CODE`, plus `GEMINI_API_KEY` and/or `GROQ_API_KEY` for
+   real AI (step 3).
+3. GitHub variables: `SUPABASE_URL` and `SUPABASE_PUBLISHABLE_KEY` (step 4).
+4. Supabase Vault: `acos_dispatch_token`, so the dashboard can wake the runner (step 5, recommended).
+5. Actions: run **Pages**, then **Agents**. The Agents run should end green, with "Update the database" and "Run the
+   agents" passed (step 6).
+6. Dashboard: create your account and enter the registration code (step 7). The banner at the top says
+   "Simulation mode" until an AI key is in place.
+7. Create a company and press **Start**. Research, decisions and the company's memory fill in over the next runs.
 
 ## Security
 

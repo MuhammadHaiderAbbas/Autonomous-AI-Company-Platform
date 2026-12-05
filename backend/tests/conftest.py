@@ -123,12 +123,14 @@ async def create_company(client: httpx.AsyncClient, headers: dict, **overrides) 
 
 
 def research_handler(providers: set[str] | None = None, fail: bool = False, inject: str | None = None):
-    """httpx MockTransport handler mimicking the Hacker News, GitHub and Stack Exchange search APIs."""
-    providers = providers or {"hackernews", "github", "stackexchange"}
+    """httpx MockTransport handler mimicking the Hacker News, GitHub (repositories and issues), Stack Exchange and
+    npm search APIs."""
+    providers = providers or {"hackernews", "github", "stackexchange", "github_issues", "npm"}
 
     def handler(request: httpx.Request) -> httpx.Response:
         host = request.url.host
-        q = request.url.params.get("query") or request.url.params.get("q") or "x"
+        q = request.url.params.get("query") or request.url.params.get("q") or request.url.params.get("text") or "x"
+        q = q.replace(" is:issue is:open", "")
         slug = q.replace(" ", "-")[:30]
         if fail:
             return httpx.Response(503, json={"error": "unavailable"})
@@ -139,6 +141,25 @@ def research_handler(providers: set[str] | None = None, fail: bool = False, inje
                 {"objectID": f"{slug}-{i}", "title": inject or f"Ask HN: how do you handle {q}? ({i})",
                  "url": f"https://example.com/{slug}/{i}", "points": 120 - i, "num_comments": 80 - i,
                  "created_at_i": 1767225600} for i in range(3)]})
+        if "github" in host and request.url.path == "/search/issues":
+            if "github_issues" not in providers:
+                return httpx.Response(403)
+            return httpx.Response(200, json={"items": [
+                {"html_url": f"https://github.com/example/{slug}/issues/{i + 1}",
+                 "repository_url": f"https://api.github.com/repos/example/{slug}",
+                 "title": f"Feature request: {q} alerts by email ({i})", "body": f"We need {q} <b>badly</b>.",
+                 "comments": 30 - i, "reactions": {"total_count": 60 - i, "+1": 50 - i},
+                 "created_at": "2026-06-01T00:00:00Z"} for i in range(3)]})
+        if "npmjs" in host:
+            if "npm" not in providers:
+                return httpx.Response(403)
+            return httpx.Response(200, json={"objects": [
+                {"package": {"name": f"{slug}-{i}", "description": f"{q} for Node.js", "keywords": [q, "cli"],
+                             "date": "2026-10-01T00:00:00.000Z", "links": {"npm": f"https://www.npmjs.com/package/{slug}-{i}"},
+                             "publisher": {"username": "someone", "email": "someone@example.com"},
+                             "maintainers": [{"username": "someone", "email": "someone@example.com"}]},
+                 "downloads": {"monthly": 40000 - i, "weekly": 9000}, "dependents": "12",
+                 "updated": "2026-11-01T00:00:00.000Z"} for i in range(3)]})
         if "github" in host:
             if "github" not in providers:
                 return httpx.Response(403)

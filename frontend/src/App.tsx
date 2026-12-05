@@ -18,6 +18,7 @@ import Products from "./pages/company/Products";
 import Launch from "./pages/company/Launch";
 import Finance from "./pages/company/Finance";
 import Revenue from "./pages/company/Revenue";
+import MemoryPage from "./pages/company/Memory";
 import Activity from "./pages/company/Activity";
 import Settings from "./pages/company/Settings";
 
@@ -40,6 +41,7 @@ export default function App() {
           <Route path="products" element={<Products />} />
           <Route path="launch" element={<Launch />} />
           <Route path="revenue" element={<Revenue />} />
+          <Route path="memory" element={<MemoryPage />} />
           <Route path="finance" element={<Finance />} />
           <Route path="activity" element={<Activity />} />
           <Route path="settings" element={<Settings />} />
