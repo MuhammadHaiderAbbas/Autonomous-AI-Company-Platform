@@ -27,7 +27,30 @@ function headers(token?: string): Record<string, string> {
 
 function authError(body: Record<string, unknown> | null, fallback: string): string {
   const text = body && (body.msg ?? body.error_description ?? body.message ?? body.error);
-  return typeof text === "string" && text ? text : fallback;
+  return friendly(typeof text === "string" && text ? text : fallback);
+}
+
+/** Supabase Auth's terse messages, said so that the reader knows what to do next. */
+function friendly(message: string): string {
+  const m = message.toLowerCase();
+  if (m.includes("invalid login credentials")) {
+    return "Wrong email or password. If you forgot your password, use \"Forgot password?\" below.";
+  }
+  if (m.includes("email not confirmed")) {
+    return "Confirm your email first: open the link in the email Supabase sent you, then sign in.";
+  }
+  if (m.includes("rate limit")) {
+    return "Supabase has sent as many emails as it allows for now (its built-in email service sends only a few an " +
+      "hour). Wait an hour, then try again.";
+  }
+  if (m.includes("invalid or has expired") || m.includes("otp_expired")) {
+    return "That email link was already used or has expired: each link works once. Sign in with your password, or " +
+      "use \"Forgot password?\" to get a new link.";
+  }
+  if (m.includes("same_password") || m.includes("should be different")) {
+    return "Choose a password that is different from your old one.";
+  }
+  return message;
 }
 
 function keep(data: Record<string, unknown>): Session {
@@ -42,10 +65,12 @@ function keep(data: Record<string, unknown>): Session {
   return session;
 }
 
-async function authCall(path: string, body: object, token?: string): Promise<Record<string, unknown>> {
+async function authCall(path: string, body: object | null, token?: string, method = "POST"): Promise<Record<string, unknown>> {
   let res: Response;
   try {
-    res = await fetch(`${SUPABASE_URL}/auth/v1/${path}`, { method: "POST", headers: headers(token), body: JSON.stringify(body) });
+    res = await fetch(`${SUPABASE_URL}/auth/v1/${path}`, {
+      method, headers: headers(token), body: body === null ? undefined : JSON.stringify(body),
+    });
   } catch {
     throw new ApiError(0, "Couldn't reach Supabase. Check your connection and try again.");
   }
@@ -58,12 +83,78 @@ export async function signInWithPassword(email: string, password: string): Promi
   return keep(await authCall("token?grant_type=password", { email, password }));
 }
 
+/** This page's address, where Supabase's emails link back to. Supabase must allow it (Authentication → URL
+ * Configuration → Redirect URLs); otherwise its links go to the project's Site URL, which may be another app. */
+function here(): string {
+  return encodeURIComponent(window.location.origin + window.location.pathname);
+}
+
 /** Create a Supabase Auth account. Returns null when the project asks people to confirm their email first. */
 export async function signUp(email: string, password: string): Promise<Session | null> {
-  // The confirmation email links back here (when Supabase allows this address; otherwise to its Site URL).
-  const back = encodeURIComponent(window.location.origin + window.location.pathname);
-  const data = await authCall(`signup?redirect_to=${back}`, { email, password });
+  const data = await authCall(`signup?redirect_to=${here()}`, { email, password });
   return data.access_token ? keep(data) : null;
+}
+
+/** Email a link that opens this page signed in, to choose a new password. Supabase answers the same whether or not
+ * the address has an account. */
+export async function requestPasswordReset(email: string): Promise<void> {
+  await authCall(`recover?redirect_to=${here()}`, { email });
+}
+
+/** Set a new password for the signed-in account (after opening a password reset link). */
+export async function updatePassword(password: string): Promise<void> {
+  await authCall("user", { password }, await accessToken(), "PUT");
+}
+
+export type EmailLink =
+  | { kind: "recovery" } // signed in from a password reset email: choose a new password
+  | { kind: "signed-in" } // signed in from a confirmation (or other) email
+  | { kind: "error"; message: string }; // the link didn't work
+
+let emailLink: EmailLink | null = null;
+
+/** What the email link this page was opened from did, until the sign-in page has dealt with it. */
+export function pendingEmailLink(): EmailLink | null {
+  return emailLink;
+}
+
+export function clearEmailLink(): void {
+  emailLink = null;
+}
+
+/**
+ * Supabase's email links come back to this page with the result in the address: a session after the "#", or an
+ * error. Take it out of the address before the router reads it (the Pages build routes with the "#" too), and keep
+ * the session. Call once, before the app renders.
+ */
+export function takeEmailLink(): void {
+  emailLink = readEmailLink();
+}
+
+function readEmailLink(): EmailLink | null {
+  if (!SERVERLESS) return null;
+  const hash = new URLSearchParams(window.location.hash.replace(/^#\/?/, ""));
+  const query = new URLSearchParams(window.location.search);
+  const found = hash.has("access_token") || hash.has("error") || hash.has("error_description") ||
+    query.has("error_description");
+  if (!found) return null;
+  window.history.replaceState(null, "", window.location.pathname);
+  const error = hash.get("error_description") ?? query.get("error_description") ?? hash.get("error");
+  if (error) return { kind: "error", message: friendly(`${error} ${hash.get("error_code") ?? ""}`.trim()) };
+  keep({
+    access_token: hash.get("access_token"),
+    refresh_token: hash.get("refresh_token"),
+    expires_in: hash.get("expires_in"),
+    expires_at: hash.get("expires_at") ?? undefined,
+  });
+  return hash.get("type") === "recovery" ? { kind: "recovery" } : { kind: "signed-in" };
+}
+
+/** Fill in the signed-in account's email (a session from an email link doesn't carry it). */
+export async function loadAccount(): Promise<string> {
+  const user = await authCall("user", null, await accessToken(), "GET");
+  if (session) session.email = typeof user.email === "string" ? user.email : session.email;
+  return session?.email ?? "";
 }
 
 export function signOutLocally(): void {

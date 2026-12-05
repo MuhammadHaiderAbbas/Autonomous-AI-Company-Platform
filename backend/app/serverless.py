@@ -29,7 +29,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import httpx
-from sqlalchemy import delete, func, select, update
+from sqlalchemy import delete, func, select, text, update
 from sqlalchemy.dialects.postgresql import insert
 
 from app.config import get_settings
@@ -63,6 +63,18 @@ def path_allowed(path: str) -> bool:
 
 def code_hash(code: str) -> str:
     return hashlib.sha256(code.strip().encode()).hexdigest()
+
+
+async def _sign_in_exists(session, auth_id: uuid.UUID) -> bool | None:  # noqa: ANN001
+    """Whether a Supabase Auth account still exists, through acos_ops.auth_user_exists() from the project's setup
+    SQL (docs/SERVERLESS.md); None when the project does not have that function (or outside Supabase)."""
+    if await session.scalar(text("SELECT to_regprocedure('acos_ops.auth_user_exists(uuid)') IS NOT NULL")):
+        try:
+            async with session.begin_nested():  # a failing call is rolled back without ending the claims' transaction
+                return bool(await session.scalar(text("SELECT acos_ops.auth_user_exists(:id)"), {"id": auth_id}))
+        except Exception:  # noqa: BLE001 - e.g. no permission: treat it like an older setup
+            log.warning("acos_ops.auth_user_exists() failed")
+    return None
 
 
 class Runner:
@@ -177,9 +189,15 @@ class Runner:
                         select(User).where(func.lower(User.email) == claim.email.lower())
                     )).scalar_one_or_none()
                     if user is not None and user.auth_id is not None:
-                        claim.status, claim.error = "rejected", (
-                            "An ACOS account with this email is already linked to another sign-in.")
-                        continue
+                        # Another sign-in has this account. It moves to the new one only once the old one was
+                        # deleted from Supabase Auth (an owner who deleted their account and signed up again):
+                        # nobody can take over a sign-in that still works, even with the registration code.
+                        if await _sign_in_exists(session, user.auth_id) is not False:
+                            claim.status, claim.error = "rejected", (
+                                "An ACOS account with this email is already linked to another sign-in. Sign in "
+                                "with that one, or delete it in Supabase (Authentication → Users) and try again.")
+                            continue
+                        log.info("moved a dashboard account to a new sign-in: the old one was deleted")
                     if user is None:
                         # Signing in happens through Supabase Auth; the password here is random and never used.
                         user = User(email=claim.email.lower(), password_hash=hash_password(secrets.token_urlsafe(32)))

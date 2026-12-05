@@ -4,12 +4,17 @@ import { useAuth } from "../lib/auth";
 import { PAGES_BUILD } from "../lib/api";
 import {
   claimOwner,
+  clearEmailLink,
   currentEmail,
   getDashboardSession,
+  loadAccount,
+  pendingEmailLink,
+  requestPasswordReset,
   runnerPhase,
   signInWithPassword,
   signOutLocally,
   signUp,
+  updatePassword,
   type DashboardSession,
 } from "../lib/supabase";
 import { Button, ErrorNote, Field, inputClass } from "../components/ui";
@@ -17,7 +22,9 @@ import { Button, ErrorNote, Field, inputClass } from "../components/ui";
 /** Sign-in for serverless mode: a Supabase Auth account, linked once to ACOS with the registration code. */
 export default function ServerlessLogin() {
   const { adopt } = useAuth();
-  const [step, setStep] = useState<"sign-in" | "link">("sign-in");
+  // Opened from a password reset email: choose a new password first.
+  const [step, setStep] = useState<"sign-in" | "link" | "new-password">(
+    () => (pendingEmailLink()?.kind === "recovery" ? "new-password" : "sign-in"));
   const [session, setSession] = useState<DashboardSession | null>(null);
   const [error, setError] = useState<unknown>(null);
 
@@ -35,6 +42,13 @@ export default function ServerlessLogin() {
     await check();
   };
 
+  // Opened from a confirmation email: Supabase signed the account in, so carry on as after signing in.
+  useEffect(() => {
+    if (pendingEmailLink()?.kind !== "signed-in") return;
+    clearEmailLink();
+    void loadAccount().then(check).catch((err) => { setError(err); setStep("sign-in"); });
+  }, [check]);
+
   return (
     <div className="flex min-h-screen items-center justify-center px-4 py-10">
       <div className="w-full max-w-sm">
@@ -50,7 +64,10 @@ export default function ServerlessLogin() {
           <h1 className="mt-4 text-xl font-semibold text-slate-50">ACOS</h1>
           <p className="mt-1 text-sm text-slate-400">Autonomous Company Operating System</p>
         </div>
-        {step === "sign-in" ? (
+        {step === "new-password" ? (
+          <NewPassword onDone={async () => { clearEmailLink(); await signedIn(); }}
+            onCancel={() => { clearEmailLink(); signOutLocally(); setStep("sign-in"); }} />
+        ) : step === "sign-in" ? (
           <SignIn onSignedIn={signedIn} />
         ) : (
           <LinkAccount session={session} onCheck={check} error={error}
@@ -66,12 +83,25 @@ export default function ServerlessLogin() {
 }
 
 function SignIn({ onSignedIn }: { onSignedIn: () => Promise<void> }) {
-  const [mode, setMode] = useState<"login" | "register">("login");
+  const [mode, setMode] = useState<"login" | "register" | "reset">("login");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<unknown>(null);
+  // An email link that didn't work (already used, expired...) says so here.
+  const [error, setError] = useState<unknown>(() => {
+    const link = pendingEmailLink();
+    return link?.kind === "error" ? link.message : null;
+  });
   const [notice, setNotice] = useState<string | null>(null);
+  useEffect(() => {
+    if (pendingEmailLink()?.kind === "error") clearEmailLink();
+  }, []);
+
+  const switchTo = (next: "login" | "register" | "reset") => {
+    setMode(next);
+    setError(null);
+    setNotice(null);
+  };
 
   const submit = async (e: FormEvent) => {
     e.preventDefault();
@@ -79,6 +109,13 @@ function SignIn({ onSignedIn }: { onSignedIn: () => Promise<void> }) {
     setError(null);
     setNotice(null);
     try {
+      if (mode === "reset") {
+        await requestPasswordReset(email);
+        setNotice("If there is an account for this email, Supabase has sent it a link to choose a new password. " +
+          "Open the link in this browser. It can take a few minutes, and the link works once.");
+        setMode("login");
+        return;
+      }
       if (mode === "register") {
         const s = await signUp(email, password);
         if (!s) {  // the project asks new accounts to confirm their email first
@@ -105,26 +142,91 @@ function SignIn({ onSignedIn }: { onSignedIn: () => Promise<void> }) {
           <input className={inputClass} type="email" autoComplete="email" required value={email}
             onChange={(e) => setEmail(e.target.value)} />
         </Field>
-        <Field label="Password" hint={mode === "register" ? "At least 10 characters." : undefined}>
-          <input className={inputClass} type="password" required minLength={mode === "register" ? 10 : undefined}
-            autoComplete={mode === "login" ? "current-password" : "new-password"} value={password}
-            onChange={(e) => setPassword(e.target.value)} />
-        </Field>
+        {mode !== "reset" && (
+          <Field label="Password" hint={mode === "register" ? "At least 10 characters." : undefined}>
+            <input className={inputClass} type="password" required minLength={mode === "register" ? 10 : undefined}
+              autoComplete={mode === "login" ? "current-password" : "new-password"} value={password}
+              onChange={(e) => setPassword(e.target.value)} />
+          </Field>
+        )}
+        {mode === "reset" && (
+          <p className="text-sm text-slate-400">We'll email you a link to choose a new password.</p>
+        )}
         {notice && (
           <div className="rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-3 py-2 text-sm text-emerald-200">{notice}</div>
         )}
         <ErrorNote error={error} />
         <Button type="submit" busy={busy} className="w-full">
-          {mode === "login" ? "Sign in" : "Create account"}
+          {mode === "login" ? "Sign in" : mode === "register" ? "Create account" : "Email me a link"}
         </Button>
+        {mode === "login" && (
+          <button type="button" className="w-full text-center text-sm text-slate-400 hover:text-slate-200"
+            onClick={() => switchTo("reset")}>
+            Forgot password?
+          </button>
+        )}
       </form>
       <p className="mt-4 text-center text-sm text-slate-500">
-        {mode === "login" ? "First time here? " : "Already have an account? "}
-        <button className="text-indigo-300 hover:text-indigo-200" onClick={() => { setMode(mode === "login" ? "register" : "login"); setError(null); }}>
-          {mode === "login" ? "Create an account" : "Sign in"}
+        {mode === "login" ? "First time here? " : mode === "register" ? "Already have an account? " : ""}
+        <button className="text-indigo-300 hover:text-indigo-200" onClick={() => switchTo(mode === "login" ? "register" : "login")}>
+          {mode === "login" ? "Create an account" : mode === "register" ? "Sign in" : "Back to sign in"}
         </button>
       </p>
     </>
+  );
+}
+
+/** After opening a password reset email: Supabase signed the account in; choose the new password. */
+function NewPassword({ onDone, onCancel }: { onDone: () => Promise<void>; onCancel: () => void }) {
+  const [password, setPassword] = useState("");
+  const [again, setAgain] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<unknown>(null);
+  const [email, setEmail] = useState("");
+  useEffect(() => {
+    void loadAccount().then(setEmail).catch(setError);
+  }, []);
+
+  const submit = async (e: FormEvent) => {
+    e.preventDefault();
+    if (password !== again) {
+      setError("The two passwords are not the same.");
+      return;
+    }
+    setBusy(true);
+    setError(null);
+    try {
+      await updatePassword(password);
+      await onDone();
+    } catch (err) {
+      setError(err);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <form onSubmit={submit} className="space-y-4 rounded-xl border border-slate-800 bg-slate-900/60 p-6">
+      <div>
+        <h2 className="flex items-center gap-2 text-sm font-semibold text-slate-100">
+          <KeyRound className="size-4 text-indigo-300" /> Choose a new password
+        </h2>
+        {email && <p className="mt-1 text-sm text-slate-400">For <span className="text-slate-200">{email}</span>.</p>}
+      </div>
+      <Field label="New password" hint="At least 10 characters.">
+        <input className={inputClass} type="password" required minLength={10} autoComplete="new-password"
+          value={password} onChange={(e) => setPassword(e.target.value)} />
+      </Field>
+      <Field label="New password again">
+        <input className={inputClass} type="password" required minLength={10} autoComplete="new-password"
+          value={again} onChange={(e) => setAgain(e.target.value)} />
+      </Field>
+      <ErrorNote error={error} />
+      <Button type="submit" busy={busy} className="w-full">Save password and continue</Button>
+      <button type="button" className="w-full text-center text-sm text-slate-500 hover:text-slate-300" onClick={onCancel}>
+        Back to sign in
+      </button>
+    </form>
   );
 }
 

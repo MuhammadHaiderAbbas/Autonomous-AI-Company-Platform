@@ -217,6 +217,9 @@ To replace it later, for example when it expires:
 select vault.update_secret((select id from vault.secrets where name = 'acos_dispatch_token'), 'github_pat_new-token');
 ```
 
+Check that it worked: `select updated_at from vault.secrets where name = 'acos_dispatch_token';` shows the time you
+ran it.
+
 This token is separate from the one you give the agents in the dashboard (step 8). It can only start workflows in
 this repository. Don't regenerate it afterwards: a regenerated or expired token stops working at once. When GitHub
 rejects it, the dashboard's sidebar says so under the agents' status, and the agents start only on GitHub's schedule
@@ -240,12 +243,21 @@ If it fails:
 
 1. Open `https://<your-user>.github.io/<repository>/app/` and choose **Create an account**.
 2. Confirm your email if your project asks for it.
-   - The confirmation link opens the project's own Site URL (for example your portfolio). That's fine: come back to
-     the dashboard and sign in.
+   - Supabase's emails link back to the dashboard when **Authentication → URL Configuration → Redirect URLs** lists
+     its address (`https://<your-user>.github.io/<repository>/app/`). Otherwise they open the project's Site URL,
+     which may be another app on the same project: add the address there.
    - Or skip the email: in **Supabase → Authentication → Users → Add user**, create the account with **Auto Confirm
      User** ticked.
 3. Enter the registration code (Vault: `acos_registration_code`, step 2). The runner checks it and links your account; this takes up to a few
    minutes when the runner has to start. The code links one account: once it is linked, nobody else can claim it.
+
+**Forgot your password?** Use **Forgot password?** on the dashboard's sign-in page. Its link brings you back to the
+dashboard to choose a new one. (A password reset sent from Supabase's own dashboard goes to the project's Site URL
+instead.) Supabase's built-in email service sends only a few emails an hour; each link works once.
+
+**Deleted your Supabase account?** Create a new one with the same email and enter the registration code again. The
+runner moves your ACOS account, with its companies, to the new sign-in, but only once the old one no longer exists
+(it asks `acos_ops.auth_user_exists()`, in the appendix's setup SQL): nobody can take over a sign-in that still works.
 
 ### 8. Use ACOS
 
@@ -384,8 +396,8 @@ grant create on schema public to acos_app;
 commit;
 ```
 
-Then the function that wakes the runner: a GitHub workflow_dispatch through pg_net, with the token kept in Vault
-(step 5). It also notes the request, so the dashboard can show GitHub's answer: when the token has expired or been
+Then the functions that wake the runner and check sign-ins. Waking the runner is a GitHub workflow_dispatch
+through pg_net, with the token kept in Vault (step 5). It also notes the request, so the dashboard can show GitHub's answer: when the token has expired or been
 revoked, the dashboard says so instead of waiting. Replace `<owner>/<repository>` with this repository, for example
 `octocat/autonomous-ai-company-platform`. This part is safe to run again, for example to update an older setup.
 
@@ -439,9 +451,16 @@ language sql stable security definer set search_path = '' as $fn$
   left join net._http_response r on r.id = d.request_id
 $fn$;
 
-revoke all on function acos_ops.dispatch(), acos_ops.wake_status() from public, anon, authenticated, service_role;
+-- Whether a Supabase Auth account still exists: an owner who deleted theirs can link a new one (step 7).
+create or replace function acos_ops.auth_user_exists(uuid) returns boolean
+language sql stable security definer set search_path = '' as $fn$
+  select exists (select from auth.users where id = $1)
+$fn$;
+
+revoke all on function acos_ops.dispatch(), acos_ops.wake_status(), acos_ops.auth_user_exists(uuid)
+  from public, anon, authenticated, service_role;
 grant usage on schema acos_ops to acos_app;
-grant execute on function acos_ops.dispatch(), acos_ops.wake_status() to acos_app;
+grant execute on function acos_ops.dispatch(), acos_ops.wake_status(), acos_ops.auth_user_exists(uuid) to acos_app;
 commit;
 ```
 

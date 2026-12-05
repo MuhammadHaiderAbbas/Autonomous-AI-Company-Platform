@@ -5,6 +5,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { AuthProvider } from "./lib/auth";
 import { ApiError } from "./lib/api";
 import App from "./App";
+import { takeEmailLink } from "./lib/supabase";
 import "./index.css";
 
 // GitHub Pages serves static files only, so deep links there use the URL hash instead of the path.
@@ -19,6 +20,9 @@ const queryClient = new QueryClient({
     },
   },
 });
+
+// Before the router reads the address: a Supabase email link puts its result there (lib/supabase.ts).
+takeEmailLink();
 
 createRoot(document.getElementById("root")!).render(
   <StrictMode>

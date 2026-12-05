@@ -13,7 +13,7 @@ import random
 import uuid
 
 import pytest
-from sqlalchemy import select, text
+from sqlalchemy import func, select, text
 
 from app.config import get_settings
 from app.db import Scope, new_session
@@ -248,6 +248,63 @@ async def test_an_existing_account_is_linked_by_email(client, serverless):
     await _runner().process_claims()
     claim = (await rpc("acos_dashboard_session", {}, auth=other))["claim"]
     assert claim["status"] == "rejected" and "already linked" in claim["error"]
+
+
+async def test_an_account_moves_to_a_new_sign_in_once_the_old_one_is_deleted(client, serverless):
+    """An owner who deleted their Supabase account and signed up again with the same email gets their ACOS account
+    back with the registration code. While the old sign-in exists (acos_ops.auth_user_exists(), from the project's
+    setup SQL), or without a way to check, nobody can take the account over."""
+    old = await _linked_account()
+    new = {"sub": str(uuid.uuid4()), "email": old["email"]}
+
+    async def claim_as_new() -> dict:
+        await rpc("acos_dashboard_claim", {"code": CODE}, auth=new)
+        await _runner().process_claims()
+        return await rpc("acos_dashboard_session", {}, auth=new)
+
+    assert (await claim_as_new())["claim"]["status"] == "rejected"  # no way to check: an older setup
+    async with new_session() as s:
+        await s.execute(text("CREATE SCHEMA acos_ops"))
+        await s.execute(text("CREATE TABLE acos_ops.auth_users (id uuid PRIMARY KEY)"))
+        await s.execute(text("INSERT INTO acos_ops.auth_users VALUES (:old), (:new)"),
+                        {"old": old["sub"], "new": new["sub"]})
+        await s.execute(text("CREATE FUNCTION acos_ops.auth_user_exists(uuid) RETURNS boolean LANGUAGE sql AS "
+                             "'SELECT EXISTS (SELECT FROM acos_ops.auth_users WHERE id = $1)'"))
+        await s.commit()
+    try:
+        session = await claim_as_new()  # the old sign-in still works
+        assert session["linked"] is False and "already linked" in session["claim"]["error"]
+
+        # A failing check counts as "can't tell", and the other claims in the same run still go through.
+        async with new_session() as s:
+            await s.execute(text("ALTER FUNCTION acos_ops.auth_user_exists(uuid) RENAME TO auth_user_exists_ok"))
+            await s.execute(text("CREATE FUNCTION acos_ops.auth_user_exists(uuid) RETURNS boolean "
+                                 "LANGUAGE plpgsql AS $$BEGIN RAISE EXCEPTION 'no access'; END$$"))
+            await s.commit()
+        bystander = _account()
+        await rpc("acos_dashboard_claim", {"code": CODE}, auth=new)
+        await rpc("acos_dashboard_claim", {"code": CODE}, auth=bystander)
+        await _runner().process_claims()
+        assert (await rpc("acos_dashboard_session", {}, auth=new))["claim"]["status"] == "rejected"
+        assert (await rpc("acos_dashboard_session", {}, auth=bystander))["linked"] is True
+        async with new_session() as s:
+            await s.execute(text("DROP FUNCTION acos_ops.auth_user_exists(uuid)"))
+            await s.execute(text("ALTER FUNCTION acos_ops.auth_user_exists_ok(uuid) RENAME TO auth_user_exists"))
+            await s.commit()
+
+        async with new_session() as s:  # the owner deletes it in Supabase
+            await s.execute(text("DELETE FROM acos_ops.auth_users WHERE id = :old"), {"old": old["sub"]})
+            await s.commit()
+        session = await claim_as_new()
+        assert session["linked"] is True and session["claim"]["status"] == "linked"
+        assert (await rpc("acos_dashboard_session", {}, auth=old))["linked"] is False
+        async with new_session(Scope(system=True)) as s:
+            users = (await s.execute(select(User).where(func.lower(User.email) == old["email"]))).scalars().all()
+        assert len(users) == 1 and str(users[0].auth_id) == new["sub"]  # the same ACOS account, moved
+    finally:
+        async with new_session() as s:
+            await s.execute(text("DROP SCHEMA acos_ops CASCADE"))
+            await s.commit()
 
 
 async def test_a_linked_account_can_be_given_a_password_for_a_server(client, serverless):
