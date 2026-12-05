@@ -355,6 +355,29 @@ async def test_waking_the_runner_is_debounced(serverless):
             await s.commit()
 
 
+async def test_a_change_sent_while_a_run_finishes_starts_the_next_run(serverless):
+    """The database does not wake a new run while the current one reports in, so the current one checks for changes
+    once more after it has stopped reporting in, and asks for the next run if it finds one."""
+    account = await _linked_account()
+    runner = _runner(budget=30, linger=0, poll=0.05)
+    final_refresh = runner.refresh_cache
+    sent: list[dict] = []
+
+    async def refresh_and_receive_a_change() -> None:
+        await final_refresh()
+        if not sent:  # the owner connects Stripe during the run's last refresh
+            sent.append(await rpc("acos_dashboard_send", {"method": "PUT", "path": "/integrations/stripe",
+                                                          "body": {"secret_key": "rk_test_x"}}, auth=account))
+
+    runner.refresh_cache = refresh_and_receive_a_change
+    await runner.run()
+    assert sent and sent[0]["ok"] is True
+    assert (await rpc("acos_dashboard_result", {"id": sent[0]["id"]}, auth=account))["done"] is False
+    assert runner.more_work is True  # the workflow starts the next run, which carries it out
+    assert await _runner().process_commands() >= 1
+    assert await _runner().pending() == 0
+
+
 async def test_a_run_carries_out_changes_runs_the_agents_and_reports_in(serverless):
     account = await _linked_account()
     sent = await rpc("acos_dashboard_send", {"method": "POST", "path": "/companies",

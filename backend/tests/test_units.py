@@ -61,6 +61,21 @@ def test_strict_schema_requires_every_field_and_forbids_extras():
     walk(schema)
 
 
+def test_strict_schema_keeps_fields_named_like_schema_keywords():
+    """A field called 'title' (or 'format', 'default'...) is a field, not a keyword to drop. Dropping it made real
+    models leave it out (the schema forbids extra fields), and every answer with one failed validation."""
+    proposal = strict_schema(o.ResearchFindings)["properties"]["opportunities"]["items"]
+    assert "title" in proposal["properties"] and "title" in proposal["required"]
+    assert "title" not in proposal["properties"]["title"]  # the keyword is still dropped from the field's own schema
+    models = [cls for cls in vars(o).values()
+              if isinstance(cls, type) and issubclass(cls, o.BaseModel) and cls is not o.BaseModel]
+    assert len(models) > 20
+    for model in models:
+        schema = strict_schema(model)
+        assert set(schema["properties"]) == set(model.model_fields), model.__name__
+        assert set(schema["required"]) == set(model.model_fields), model.__name__
+
+
 def test_parse_output_validates_ranges():
     good = '{"summary": "s", "spend_assessment": "a", "forecast_next_cycle_gbp": 1.5, "forecast_basis": "b", ' \
            '"recommendations": []}'

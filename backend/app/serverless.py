@@ -130,6 +130,10 @@ class Runner:
             if dirty:
                 await self.refresh_cache()
             await self._mark_finished()
+        # A change sent while this run was finishing found it still reporting in, so the database did not wake a new
+        # run for it. Ask the workflow to start one (it can, with its own token, even with no wake-up token).
+        if await self.pending():
+            self.more_work = True
         return self.stats
 
     async def _work(self, deadline: float, slice_seconds: float = 30) -> bool:
@@ -211,6 +215,15 @@ class Runner:
             done += 1
         self.stats["commands"] += done
         return done
+
+    async def pending(self) -> int:
+        """Account links and dashboard changes waiting for a run."""
+        async with new_session(Scope(system=True)) as session:
+            commands = await session.scalar(
+                select(func.count()).select_from(DashboardCommand).where(DashboardCommand.status == "pending"))
+            claims = await session.scalar(
+                select(func.count()).select_from(OwnerClaim).where(OwnerClaim.status == "pending"))
+        return (commands or 0) + (claims or 0)
 
     async def _call(self, user_id: uuid.UUID, method: str, path: str,
                     body: Any = None) -> tuple[int, str, str]:

@@ -36,17 +36,26 @@ def strict_schema(model: type[BaseModel]) -> dict[str, Any]:
     defs = raw.pop("$defs", {})
 
     def convert(node: Any) -> Any:
-        if isinstance(node, dict):
-            if "$ref" in node:
-                return convert(defs[node["$ref"].split("/")[-1]])
-            out = {k: convert(v) for k, v in node.items() if k not in _DROP_KEYS}
-            if out.get("type") == "object" and "properties" in out:
-                out["required"] = list(out["properties"].keys())
-                out["additionalProperties"] = False
-            return out
+        """Convert one schema node. Keywords are dropped from schema nodes only: the keys of a ``properties`` map
+        are field names, and a field may well be called ``title`` or ``format``."""
         if isinstance(node, list):
             return [convert(v) for v in node]
-        return node
+        if not isinstance(node, dict):
+            return node
+        if "$ref" in node:
+            return convert(defs[node["$ref"].split("/")[-1]])
+        out: dict[str, Any] = {}
+        for key, value in node.items():
+            if key in _DROP_KEYS:
+                continue
+            if key == "properties" and isinstance(value, dict):
+                out[key] = {name: convert(sub) for name, sub in value.items()}
+            else:
+                out[key] = convert(value)
+        if out.get("type") == "object" and "properties" in out:
+            out["required"] = list(out["properties"].keys())
+            out["additionalProperties"] = False
+        return out
 
     return convert(raw)
 

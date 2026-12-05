@@ -4,8 +4,8 @@ name: Agents
 # workflow is the agents' runner. It links dashboard accounts, carries out the changes the owner made in the dashboard,
 # runs the agents' tasks and caches what the dashboard shows, then stops.
 #
-# It starts on a schedule, when the dashboard asks for it (workflow_dispatch) and when the database's migrations or this
-# setup change on main. Its credentials come from Supabase Vault, in exchange for the job's GitHub identity token
+# It starts on a schedule, when the dashboard asks for it (workflow_dispatch) and when the runner's code, the database's
+# migrations or this setup change on main. Its credentials come from Supabase Vault, in exchange for the job's GitHub identity token
 # (app/runner_credentials.py), or from repository secrets if they are set. Nothing runs until
 # .github/acos-serverless.json or the SUPABASE_URL repository variable names a Supabase project.
 
@@ -18,6 +18,7 @@ on:
     paths:
       - .github/acos-serverless.json
       - .github/workflows/agents.yml
+      - backend/app/**
       - backend/migrations/**
 
 permissions:
