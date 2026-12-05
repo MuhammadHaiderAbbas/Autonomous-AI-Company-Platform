@@ -355,6 +355,38 @@ async def test_waking_the_runner_is_debounced(serverless):
             await s.commit()
 
 
+async def test_the_dashboard_sees_whether_github_accepted_the_wake_up(serverless):
+    """acos_ops.wake_status() (the project's setup SQL, docs/SERVERLESS.md) reports GitHub's answer to the latest
+    wake-up, so the dashboard can say when the wake-up token stopped working. The session passes it on to linked
+    accounts only, and works without it."""
+    stranger = _account()
+    account = await _linked_account()
+
+    async def wake(auth: dict):
+        return (await rpc("acos_dashboard_session", {}, auth=auth))["runner"]["wake"]
+
+    assert await wake(account) is None  # no setup SQL
+    status = {"token": True, "at": "2026-12-05T13:29:26+00:00", "status": 401, "error": None}
+    async with new_session() as s:
+        await s.execute(text("CREATE SCHEMA acos_ops"))
+        await s.execute(text("CREATE FUNCTION acos_ops.wake_status() RETURNS jsonb LANGUAGE sql AS "
+                             f"$$SELECT '{json.dumps(status)}'::jsonb$$"))
+        await s.commit()
+    try:
+        assert await wake(account) == status
+        assert await wake(stranger) is None
+        async with new_session() as s:  # a failing status function does not break the dashboard
+            await s.execute(text("CREATE OR REPLACE FUNCTION acos_ops.wake_status() RETURNS jsonb "
+                                 "LANGUAGE plpgsql AS $$BEGIN RAISE EXCEPTION 'broken'; END$$"))
+            await s.commit()
+        session = await rpc("acos_dashboard_session", {}, auth=account)
+        assert session["ok"] is True and session["linked"] is True and session["runner"]["wake"] is None
+    finally:
+        async with new_session() as s:
+            await s.execute(text("DROP SCHEMA acos_ops CASCADE"))
+            await s.commit()
+
+
 async def test_a_change_sent_while_a_run_finishes_starts_the_next_run(serverless):
     """The database does not wake a new run while the current one reports in, so the current one checks for changes
     once more after it has stopped reporting in, and asks for the next run if it finds one."""

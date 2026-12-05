@@ -52,7 +52,7 @@ When you outgrow it, move the agents to a server (a small VPS) and keep the same
   - When no run is going, the dashboard starts one (it shows "Agents starting…"). GitHub usually starts it within a
     minute or two, sometimes longer.
   - Without the wake-up token from step 5, the runner only starts on its schedule. GitHub runs scheduled workflows
-    when it has capacity, so the gap can be much longer than 20 minutes.
+    when it has capacity, so the gap can be hours rather than 20 minutes.
 - **No live activity stream.** The dashboard polls instead. "Data from …" at the bottom of the menu says how fresh it
   is.
 - **Run logs are public** in a public repository. The runner keeps its logs short (`QUIET_LOGS`): counts and timings,
@@ -199,7 +199,8 @@ postgresql://acos_app.<project-ref>:<password>@aws-<n>-<region>.pooler.supabase.
 
 ### 5. Let the dashboard wake the runner (recommended)
 
-Without this, the runner starts only on its 20-minute schedule.
+Without this, the runner starts only on its schedule. GitHub runs scheduled workflows when it has capacity, which in
+practice can mean hours between runs, so set this up.
 
 1. Create a **fine-grained personal access token** on GitHub (**Settings → Developer settings**):
    - Repository access: **only this repository**.
@@ -217,7 +218,9 @@ select vault.update_secret((select id from vault.secrets where name = 'acos_disp
 ```
 
 This token is separate from the one you give the agents in the dashboard (step 8). It can only start workflows in
-this repository.
+this repository. Don't regenerate it afterwards: a regenerated or expired token stops working at once. When GitHub
+rejects it, the dashboard's sidebar says so under the agents' status, and the agents start only on GitHub's schedule
+until you replace it.
 
 ### 6. Rebuild the website and run the agents once
 
@@ -368,8 +371,7 @@ Then delete the `acos-runner-credentials` function under **Edge Functions**.
 
 ## Appendix: setup SQL
 
-Replace `<owner>/<repository>` with this repository, for example `octocat/autonomous-ai-company-platform`. Run it once,
-as `postgres`.
+Run it as `postgres`, in two parts. First ACOS's role and schema, once:
 
 ```sql
 begin;
@@ -379,20 +381,36 @@ grant acos_app to postgres with inherit false, set true;
 create schema acos authorization acos_app;
 -- The API functions live in public, the schema Supabase's API exposes; the tables stay in acos.
 grant create on schema public to acos_app;
+commit;
+```
 
--- Waking the runner: a GitHub workflow_dispatch through pg_net, with a token kept in Vault (step 5).
-create schema acos_ops;
+Then the function that wakes the runner: a GitHub workflow_dispatch through pg_net, with the token kept in Vault
+(step 5). It also notes the request, so the dashboard can show GitHub's answer: when the token has expired or been
+revoked, the dashboard says so instead of waiting. Replace `<owner>/<repository>` with this repository, for example
+`octocat/autonomous-ai-company-platform`. This part is safe to run again, for example to update an older setup.
+
+```sql
+begin;
+create schema if not exists acos_ops;
 revoke all on schema acos_ops from public;
-create function acos_ops.dispatch() returns void
+-- The latest wake-up call (one row), for acos_ops.wake_status().
+create table if not exists acos_ops.last_dispatch (
+  id boolean primary key default true check (id),
+  request_id bigint not null,
+  at timestamptz not null default now());
+revoke all on acos_ops.last_dispatch from public, anon, authenticated, service_role;
+
+create or replace function acos_ops.dispatch() returns void
 language plpgsql security definer set search_path = '' as $fn$
 declare
   token text;
+  request bigint;
 begin
   select decrypted_secret into token from vault.decrypted_secrets where name = 'acos_dispatch_token' limit 1;
   if token is null or token = '' then
     return;
   end if;
-  perform net.http_post(
+  request := net.http_post(
     url := 'https://api.github.com/repos/<owner>/<repository>/actions/workflows/agents.yml/dispatches',
     body := '{"ref": "main"}'::jsonb,
     headers := jsonb_build_object(
@@ -402,11 +420,28 @@ begin
       'User-Agent', 'acos-supabase',
       'X-GitHub-Api-Version', '2022-11-28'),
     timeout_milliseconds := 10000);
+  insert into acos_ops.last_dispatch (id, request_id, at) values (true, request, now())
+    on conflict (id) do update set request_id = excluded.request_id, at = excluded.at;
 end
 $fn$;
-revoke all on function acos_ops.dispatch() from public, anon, authenticated, service_role;
+
+-- Whether a wake-up token is set, and GitHub's answer to the latest wake-up (pg_net keeps answers for 6 hours).
+create or replace function acos_ops.wake_status() returns jsonb
+language sql stable security definer set search_path = '' as $fn$
+  select jsonb_build_object(
+    'token', exists (select from vault.decrypted_secrets
+                     where name = 'acos_dispatch_token' and coalesce(decrypted_secret, '') <> ''),
+    'at', d.at,
+    'status', r.status_code,
+    'error', left(r.error_msg, 200))
+  from (select) as one
+  left join acos_ops.last_dispatch d on true
+  left join net._http_response r on r.id = d.request_id
+$fn$;
+
+revoke all on function acos_ops.dispatch(), acos_ops.wake_status() from public, anon, authenticated, service_role;
 grant usage on schema acos_ops to acos_app;
-grant execute on function acos_ops.dispatch() to acos_app;
+grant execute on function acos_ops.dispatch(), acos_ops.wake_status() to acos_app;
 commit;
 ```
 

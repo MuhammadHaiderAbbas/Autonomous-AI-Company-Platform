@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { ExternalLink, RefreshCw } from "lucide-react";
+import { AlertTriangle, ExternalLink, RefreshCw } from "lucide-react";
 import { ago, plural } from "../lib/format";
-import { bridgeState, getDashboardSession, onBridgeChange, runnerPhase, wakeRunner } from "../lib/supabase";
+import { bridgeState, getDashboardSession, onBridgeChange, runnerPhase, wakeProblem, wakeRunner } from "../lib/supabase";
 import { cx } from "./ui";
 
 const PHASE = {
@@ -28,6 +28,7 @@ export default function SyncStatus() {
   });
   const runner = session.data?.runner;
   const phase = runner ? runnerPhase(runner) : "asleep";
+  const problem = runner && phase === "asleep" ? wakeProblem(runner) : null;
   const [waking, setWaking] = useState(false);
   const [, tick] = useState(0);
 
@@ -81,6 +82,11 @@ export default function SyncStatus() {
           : `Data from ${ago(bridge.newestData ?? runner?.refreshed_at)}`}
         {phase === "asleep" && runner?.finished_at && <> · last run {ago(runner.finished_at)}</>}
       </div>
+      {problem && (
+        <p className="flex gap-1.5 text-amber-300" data-testid="wake-problem">
+          <AlertTriangle className="mt-0.5 size-3 shrink-0" /> <span>{problem}</span>
+        </p>
+      )}
       {runner?.run_url && (
         <a href={runner.run_url} target="_blank" rel="noreferrer"
           className="inline-flex items-center gap-1 text-slate-500 hover:text-slate-300">

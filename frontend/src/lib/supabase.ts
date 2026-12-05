@@ -124,6 +124,15 @@ export interface RunnerState {
   refreshed_at: string | null;
   run_url: string;
   now: string;
+  /** The latest wake-up call to GitHub (linked accounts, when the project's setup SQL has acos_ops.wake_status()). */
+  wake?: WakeStatus | null;
+}
+
+export interface WakeStatus {
+  token: boolean; // a wake-up token is in Supabase Vault
+  at: string | null; // when the latest wake-up call was sent
+  status: number | null; // GitHub's answer, once it came (pg_net keeps answers for 6 hours)
+  error: string | null; // why the call failed without an answer (a timeout...)
 }
 
 export interface DashboardSession {
@@ -144,8 +153,33 @@ export function runnerPhase(r: RunnerState): "working" | "starting" | "asleep" {
   if (age(r.heartbeat_at) < 45_000) return "working";
   const woken = age(r.woken_at);
   const startedSince = r.started_at && r.woken_at && Date.parse(r.started_at) >= Date.parse(r.woken_at);
-  if (woken < 5 * 60_000 && !startedSince) return "starting";
+  if (woken < 5 * 60_000 && !startedSince && !wakeProblem(r)) return "starting";
   return "asleep";
+}
+
+/** Why the dashboard cannot start the runner, if it cannot: then changes wait for GitHub's schedule. */
+export function wakeProblem(r: RunnerState): string | null {
+  const wake = r.wake;
+  if (!wake) return null;
+  if (!wake.token) {
+    return "No wake-up token is set, so the agents start only on GitHub's schedule, which can take hours. " +
+      "Add one: docs/SERVERLESS.md, step 5.";
+  }
+  // Only the answer to the latest call counts, and only if no run has started since (a run means it worked).
+  if (!wake.at || (r.started_at && Date.parse(r.started_at) >= Date.parse(wake.at))) return null;
+  const fix = "Replace acos_dispatch_token in Supabase Vault (docs/SERVERLESS.md, step 5).";
+  if (wake.status === 401) return `GitHub rejected the wake-up token: it expired or was revoked. ${fix}`;
+  if (wake.status === 403 || wake.status === 404) {
+    return `The wake-up token can't start this repository's workflows: it needs Actions: Read and write on this ` +
+      `repository. ${fix}`;
+  }
+  if (wake.status !== null && (wake.status < 200 || wake.status >= 300)) {
+    return `GitHub answered ${wake.status} to the wake-up call. The agents start on GitHub's schedule instead.`;
+  }
+  if (wake.status === null && wake.error) {
+    return `The wake-up call to GitHub failed (${wake.error}). The agents start on GitHub's schedule instead.`;
+  }
+  return null;
 }
 
 // --- reading and changing through the runner -------------------------------------------------------------------
