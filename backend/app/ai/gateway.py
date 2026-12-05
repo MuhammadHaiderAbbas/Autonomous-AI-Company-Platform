@@ -56,10 +56,14 @@ AUTO_KEYS = {"anthropic": "anthropic_api_key", "gemini": "gemini_api_key", "groq
 
 def auto_route(settings: Settings, tier: str) -> str:
     """The route 'auto' stands for: every provider with a key, best first, so a failing or rate-limited one gives
-    way to the next. Free-key providers (Gemini, Groq) cost nothing while AI_FREE_TIER is true."""
-    chain = [f"{provider}:{model}" for provider, model in AUTO_MODELS[tier].items()
+    way to the next. Free-key providers (Gemini, Groq) cost nothing while AI_FREE_TIER is true.
+
+    The strategic tier then falls back to the economy models: when every strong model is overloaded (Gemini answers
+    503 at busy times), a lighter model's answer beats a failed attempt and a retry minutes later."""
+    tiers = [tier, "economy"] if tier == "strategic" else [tier]
+    chain = [f"{provider}:{AUTO_MODELS[t][provider]}" for t in tiers for provider in AUTO_MODELS[t]
              if getattr(settings, AUTO_KEYS[provider])]
-    return ",".join(chain) or f"mock:mock-{tier}"
+    return ",".join(dict.fromkeys(chain)) or f"mock:mock-{tier}"
 
 
 def default_providers(settings: Settings) -> dict[str, AIProvider]:

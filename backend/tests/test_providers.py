@@ -213,7 +213,9 @@ def test_auto_routes_use_the_keys_that_are_set():
     assert nothing.route_for("strategic") == [("mock", "mock-strategic")] and nothing.simulation_mode()
     free = AIGateway(Settings(ai_route_strategic="auto", ai_route_economy="AUTO", gemini_api_key="g",
                               groq_api_key="q"))
-    assert free.route_for("strategic") == [("gemini", "gemini-flash-latest"), ("groq", "openai/gpt-oss-120b")]
+    assert free.route_for("strategic") == [("gemini", "gemini-flash-latest"), ("groq", "openai/gpt-oss-120b"),
+                                           # when every strong model is busy, the lighter ones
+                                           ("gemini", "gemini-flash-lite-latest"), ("groq", "openai/gpt-oss-20b")]
     assert free.route_for("economy") == [("gemini", "gemini-flash-lite-latest"), ("groq", "openai/gpt-oss-20b")]
     assert not free.simulation_mode()
     paid_first = AIGateway(Settings(anthropic_api_key="a", groq_api_key="q"))

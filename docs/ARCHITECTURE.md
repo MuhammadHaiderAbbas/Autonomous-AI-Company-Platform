@@ -285,6 +285,8 @@ The ratings themselves still come from a model, which is why the evidence rules 
     then gives way to the next entry in the route.
 - **`auto` routes.** `auto` resolves per tier to every provider whose key is set (Anthropic, Gemini, Groq, in that
   order), or to the simulation provider when none is. It is the default in the serverless Agents workflow.
+  - The strategic tier then falls back to the economy models, so with a single key an overloaded strong model
+    (Gemini answers 503 at busy times) gives way to the lighter one instead of failing the attempt.
 
 ## Ship phase
 
