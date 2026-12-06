@@ -118,25 +118,36 @@ class AIGateway:
                 continue
 
             input_estimate = estimate_input_tokens(request.system + request.prompt)
-            worst_case = cost_in_currency(self.settings, prices, input_estimate, request.max_tokens)
+            # A provider may send more than request.max_tokens (Claude gets room to think): price what it sends.
+            budget = getattr(provider, "output_budget", lambda r, m: r.max_tokens)(request, model)
+            worst_case = cost_in_currency(self.settings, prices, input_estimate, budget)
             await self._check_budget(company_id, worst_case)
 
             try:
                 result = await provider.generate(request, model)
             except ProviderError as exc:
-                await self._record(company_id, agent_id, task_id, request.purpose, provider_name, model,
-                                   None, error=str(exc))
+                spent = None
+                if exc.billed:  # failed, but the provider still charges for the tokens used
+                    input_tokens, output_tokens, served_by = exc.billed
+                    spent = LLMResult(text="", input_tokens=input_tokens, output_tokens=output_tokens,
+                                      provider=provider_name, model=served_by)
+                    spent.cost = self._cost(provider_name, spent, prices)
+                await self._record(company_id, agent_id, task_id, request.purpose, provider_name,
+                                   spent.model if spent else model, spent, error=str(exc))
                 errors.append(f"{provider_name}:{model}: {exc}")
                 continue
 
-            try:
-                actual_prices = price_for(self.settings, provider_name, result.model, result.input_tokens)
-            except UnpricedModel:
-                actual_prices = prices  # served by a fallback model we have no price for; bill as requested
-            result.cost = cost_in_currency(self.settings, actual_prices, result.input_tokens, result.output_tokens)
+            result.cost = self._cost(provider_name, result, prices)
             await self._record(company_id, agent_id, task_id, request.purpose, provider_name, result.model, result)
             return result
         raise ProviderError("No AI provider could serve the request: " + "; ".join(errors))
+
+    def _cost(self, provider_name: str, result: LLMResult, prices: tuple[float, float]) -> Decimal:
+        try:
+            actual_prices = price_for(self.settings, provider_name, result.model, result.input_tokens)
+        except UnpricedModel:
+            actual_prices = prices  # served by a fallback model we have no price for; bill as requested
+        return cost_in_currency(self.settings, actual_prices, result.input_tokens, result.output_tokens)
 
     async def _check_budget(self, company_id: uuid.UUID, worst_case: Decimal) -> None:
         async with new_session(Scope(company_id=company_id)) as session:
@@ -169,7 +180,7 @@ class AIGateway:
                     output_tokens=result.output_tokens if result else 0,
                     cost=result.cost if result else Decimal(0),
                     latency_ms=result.latency_ms if result else 0,
-                    success=result is not None,
+                    success=error is None,
                     error=error[:2000] if error else None,
                 )
             )

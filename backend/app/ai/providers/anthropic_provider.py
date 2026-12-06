@@ -27,6 +27,12 @@ _EFFORT_PREFIXES = (
     "claude-sonnet-4-6",
     "claude-haiku-5",
 )
+# Models that think on every request (adaptive thinking, on by default). Thinking tokens count toward max_tokens,
+# so these get room to think on top of the answer's own budget, more at higher effort; without it a hard task can
+# spend the whole budget thinking and stop at max_tokens with no answer.
+_THINKING_PREFIXES = ("claude-fable", "claude-mythos", "claude-opus-5", "claude-sonnet-5", "claude-haiku-5")
+_THINKING_ROOM = {"low": 2_000, "medium": 6_000, "high": 12_000, "xhigh": 24_000, "max": 32_000}
+_MAX_OUTPUT = 64_000
 
 
 class AnthropicProvider:
@@ -53,6 +59,13 @@ class AnthropicProvider:
             self._client = anthropic.AsyncAnthropic(**kwargs)
         return self._client
 
+    def output_budget(self, request: LLMRequest, model: str) -> int:
+        """max_tokens sent for this request: the answer's budget plus room to think. The gateway prices it."""
+        if not model.startswith(_THINKING_PREFIXES):
+            return request.max_tokens
+        room = _THINKING_ROOM.get(request.effort or "medium", _THINKING_ROOM["medium"])
+        return min(request.max_tokens + room, max(request.max_tokens, _MAX_OUTPUT))
+
     async def generate(self, request: LLMRequest, model: str) -> LLMResult:
         output_config: dict = {}
         if request.effort and model.startswith(_EFFORT_PREFIXES):
@@ -62,7 +75,7 @@ class AnthropicProvider:
 
         kwargs: dict = {
             "model": model,
-            "max_tokens": request.max_tokens,
+            "max_tokens": self.output_budget(request, model),
             "system": request.system,
             "messages": [{"role": "user", "content": request.prompt}],
         }
@@ -74,7 +87,10 @@ class AnthropicProvider:
 
         started = time.monotonic()
         try:
-            response = await self.client.beta.messages.create(**kwargs)
+            # Streamed: a long answer (a build's change set, high effort) can take minutes, longer than a
+            # non-streaming HTTP request should be held open. get_final_message() returns the whole reply.
+            async with self.client.beta.messages.stream(**kwargs) as stream:
+                response = await stream.get_final_message()
         except anthropic.RateLimitError as exc:
             raise ProviderError(f"rate limited after retries: {exc.message}") from exc
         except anthropic.APIStatusError as exc:
@@ -86,12 +102,16 @@ class AnthropicProvider:
             raise ProviderError(str(exc)) from exc
         latency_ms = int((time.monotonic() - started) * 1000)
 
+        # Declined or cut-off replies are still billed for the tokens used: the gateway records them.
+        billed = (response.usage.input_tokens, response.usage.output_tokens, response.model or model)
         if response.stop_reason == "refusal":
             category = getattr(response.stop_details, "category", None) if response.stop_details else None
-            raise ModelRefusal(f"model declined the request (category: {category})")
+            raise ModelRefusal(f"model declined the request (category: {category})", billed=billed)
         if response.stop_reason == "max_tokens":
-            raise ProviderError("response truncated at max_tokens")
+            raise ProviderError("response truncated at max_tokens", billed=billed)
 
+        # After a mid-stream fallback the fallback model continues the partial text, so the reply is every text
+        # block in order (fallback blocks only mark where the model changed).
         text = "".join(block.text for block in response.content if block.type == "text")
         return LLMResult(
             text=text,

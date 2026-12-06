@@ -264,16 +264,21 @@ The ratings themselves still come from a model, which is why the evidence rules 
   resolved in this order: the agent's `model_route`, then the company's `settings.ai_routes`, then the environment
   defaults.
 - **Budget.** Before each call, the worst-case cost is priced in GBP: an estimate of the prompt tokens plus the full
-  `max_tokens`. The call is refused if that exceeds the remaining budget. After the call, the actual cost is recorded
-  and added to `companies.ai_spend`.
+  output budget the provider will send (`max_tokens`, plus Claude's room to think). The call is refused if that
+  exceeds the remaining budget. After the call, the actual cost is recorded and added to `companies.ai_spend`. A
+  failed call the provider still charges for (a reply cut off at `max_tokens`, a declined one) is recorded at its
+  cost too.
 - **Unpriced models.** Paid models without a price fail closed.
 - **Structured output.** Pydantic models are converted to strict JSON schemas (every field required, no extra
   properties) and passed to each provider's native structured-output feature. Replies are validated again with
   Pydantic. A validation failure is retried with the error included in the next prompt.
 - **Anthropic.**
   - Effort is set per task.
+  - Replies are streamed, so long answers (a build's change set) don't depend on one HTTP request staying open.
+  - Models that always think (Opus 5.x, Haiku 5.x, Sonnet 5.x, Fable, Mythos) get room to think on top of the
+    answer's `max_tokens`, scaled by effort, because thinking counts toward `max_tokens`.
   - On models that support it, server-side refusal fallback (`fallbacks: "default"`) re-runs a declined request on a
-    fallback model.
+    fallback model. The served model's price is used.
   - Refusals and truncated replies become explicit errors rather than broken JSON.
 - **Simulation provider.** Returns deterministic, clearly labelled output so the whole platform can be run and
   tested for free.

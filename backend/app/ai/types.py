@@ -42,7 +42,15 @@ class AIProvider(Protocol):
 
 
 class ProviderError(Exception):
-    """A provider call failed. The gateway records it and tries the next provider in the route."""
+    """A provider call failed. The gateway records it and tries the next provider in the route.
+
+    billed: (input tokens, output tokens, model) when the provider still charges for the failed call, such as a
+    reply cut off at max_tokens, so the gateway counts that spend against the company's budget.
+    """
+
+    def __init__(self, message: str, *, billed: tuple[int, int, str] | None = None):
+        super().__init__(message)
+        self.billed = billed
 
 
 class ModelRefusal(ProviderError):

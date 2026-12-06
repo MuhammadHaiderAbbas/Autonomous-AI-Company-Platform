@@ -139,11 +139,12 @@ class OpenAIProvider:
         if not response.choices:
             raise ProviderError("the model returned no answer")
         choice = response.choices[0]
-        if getattr(choice.message, "refusal", None):
-            raise ModelRefusal(f"model declined the request: {choice.message.refusal}")
-        if choice.finish_reason == "length":
-            raise ProviderError("response truncated at max tokens")
         usage = response.usage
+        billed = (usage.prompt_tokens, usage.completion_tokens, response.model or model) if usage else None
+        if getattr(choice.message, "refusal", None):
+            raise ModelRefusal(f"model declined the request: {choice.message.refusal}", billed=billed)
+        if choice.finish_reason == "length":
+            raise ProviderError("response truncated at max tokens", billed=billed)
         return LLMResult(
             text=choice.message.content or "",
             input_tokens=usage.prompt_tokens if usage else 0,

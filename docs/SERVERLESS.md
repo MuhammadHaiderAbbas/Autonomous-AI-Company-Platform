@@ -128,7 +128,7 @@ renamed; a fork has its own.
 | `acos_secrets_key` | Encrypts the GitHub token and the Stripe key you connect in the dashboard. Never change it once used: you would have to reconnect them |
 | `acos_registration_code` | You type it once in the dashboard to link your account (step 7) |
 | `acos_runner_repository_id`, `acos_runner_workflow_ref` | Which workflow may fetch the entries above |
-| `acos_gemini_api_key`, `acos_groq_api_key`, `acos_anthropic_api_key`, `acos_openai_api_key` | Optional AI keys. See [Real AI for free](#real-ai-for-free) |
+| `acos_gemini_api_key`, `acos_groq_api_key`, `acos_anthropic_api_key`, `acos_openai_api_key` | Optional AI keys. See [Real AI for free](#real-ai-for-free) and [Use Claude](#use-claude) |
 
 To read one, for example the registration code:
 
@@ -315,6 +315,48 @@ Before you rely on them:
 - **Cost tracking.** Calls are recorded with their tokens at a cost of 0 while `AI_FREE_TIER` is `true`. The company AI
   budget only limits paid models.
 
+## Use Claude
+
+Claude is Anthropic's paid model and the agents' first choice when its key is set. With the default `auto` routes,
+every request goes to Claude first and to Gemini or Groq (if their keys are set) only when Claude can't answer:
+
+| Tier | Claude | Price per million tokens (input / output) |
+| --- | --- | --- |
+| Strategic (CEO, product, CTO, coding agents) | `claude-opus-5-5` | $4 / $20 |
+| Economy (research, finance, engineering, growth, support) | `claude-haiku-5-5` | $0.10 / $0.50 |
+
+1. Sign in to the [Claude Console](https://platform.claude.com/), add credit under **Billing**, then open
+   **API keys** and **Create key**. Copy the key (it starts with `sk-ant-`); the Console shows it once.
+2. In the Supabase SQL editor, with your key between the first quotes:
+
+   ```sql
+   select vault.create_secret('sk-ant-paste-your-key', 'acos_anthropic_api_key');
+   ```
+
+   The secret comes first and the name second, exactly `acos_anthropic_api_key`. To replace it later:
+
+   ```sql
+   select vault.update_secret((select id from vault.secrets where name = 'acos_anthropic_api_key'), 'sk-ant-new-key');
+   ```
+
+3. The next run uses Claude. Each call and its cost appear on the company's **Finance** page.
+
+What it costs, and how ACOS keeps it in check:
+
+- **The company AI budget is a hard limit** (set when you create the company; £5 by default). Before each call the
+  gateway prices the most it could cost and refuses it if that would pass the budget. When the budget runs out the
+  company pauses and asks you for a budget increase, which you approve or reject under **Approvals**.
+- **Claude thinks before it answers.** Its thinking is billed as output. ACOS gives it room to think on top of each
+  answer's budget (more at higher effort), and counts a reply that still stops short, or that Claude declines, at its
+  real cost.
+- **Expect pence for research and pounds for builds.** Research mostly runs on Haiku. The CEO, product, CTO and
+  coding agents run on Opus; a build writes code in several large steps. Watch the first cycle's spend on the
+  Finance page before raising the budget.
+- **Choose models per company** under the company's **Settings → AI model routes**, for example
+  `anthropic:claude-haiku-5-5` for both tiers to keep costs low.
+- **If Claude declines a request,** Opus asks Anthropic's recommended fallback model to answer instead, inside the
+  same call. Haiku has no such fallback; the request moves to the next model in the route.
+
 ## Go-live checklist
 
 Everything above, in order. Nothing to buy; each step is free.
@@ -328,7 +370,8 @@ Everything above, in order. Nothing to buy; each step is free.
    database" and "Run the agents" passed (step 6).
 6. Dashboard: create your account and enter the registration code (step 7). The banner at the top says
    "Simulation mode" until an AI key is in place.
-7. Optional: a free Gemini or Groq key in Vault for real AI ([Real AI for free](#real-ai-for-free)).
+7. Optional: a free Gemini or Groq key in Vault for real AI ([Real AI for free](#real-ai-for-free)), or a
+   Claude key ([Use Claude](#use-claude)).
 8. Create a company and press **Start**. Research, decisions and the company's memory fill in over the next runs.
 
 ## Security

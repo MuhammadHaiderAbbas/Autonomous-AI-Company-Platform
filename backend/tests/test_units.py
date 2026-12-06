@@ -167,6 +167,38 @@ async def test_gateway_falls_back_to_next_provider(client):
     assert "simulated outage" in usage[0].error
 
 
+class CutOffProvider(CountingProvider):
+    """Charges for a reply that stopped at max_tokens, like a real paid API."""
+
+    def output_budget(self, request: LLMRequest, model: str) -> int:
+        return request.max_tokens * 3  # e.g. room to think
+
+    async def generate(self, request: LLMRequest, model: str) -> LLMResult:
+        self.calls += 1
+        raise ProviderError("response truncated at max_tokens", billed=(2000, 3000, model))
+
+
+async def test_gateway_bills_cut_off_replies_and_prices_the_providers_budget(client):
+    cid = await _company(client, "1")
+    gateway = AIGateway(get_settings(), providers={"anthropic": CutOffProvider("anthropic"), "mock": MockProvider()})
+    result = await gateway.generate(_request(), company_id=cid, tier="strategic",
+                                    route_override="anthropic:claude-opus-5-5,mock:mock-strategic")
+    assert result.provider == "mock"
+    async with new_session(Scope(company_id=cid)) as session:
+        company = await session.get(Company, cid)
+        usage = (await session.execute(select(ModelUsage).order_by(ModelUsage.created_at))).scalars().all()
+    failed = usage[0]
+    assert not failed.success and "truncated" in failed.error
+    assert (failed.input_tokens, failed.output_tokens) == (2000, 3000) and failed.cost > 0
+    assert Decimal(company.ai_spend) == failed.cost  # the cut-off reply counts against the budget
+
+    # The budget check prices what the provider sends (3x max_tokens here), not just request.max_tokens.
+    tight = await _company(client, "0.04")  # enough for 1000 output tokens of Opus, not 3000
+    with pytest.raises(BudgetExceeded):
+        await AIGateway(get_settings(), providers={"anthropic": CutOffProvider("anthropic")}).generate(
+            _request(), company_id=tight, tier="strategic", route_override="anthropic:claude-opus-5-5")
+
+
 async def test_gateway_fails_closed_for_unpriced_models(client):
     cid = await _company(client, "1")
     provider = CountingProvider("openai")

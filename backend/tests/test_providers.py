@@ -41,6 +41,29 @@ def _message(model: str, stop_reason: str = "end_turn", text: str = json.dumps(R
             "usage": {"input_tokens": 120, "output_tokens": 45}, **extra}
 
 
+def _stream(message: dict) -> httpx2.Response:
+    """The server-sent events the Messages API streams for `message`, as the SDK's stream helper reads them."""
+    events = [("message_start", {"type": "message_start", "message": {
+        **message, "content": [], "stop_reason": None,
+        "usage": {"input_tokens": message["usage"]["input_tokens"], "output_tokens": 1}}})]
+    for i, block in enumerate(message["content"]):
+        if block["type"] == "text":
+            events += [("content_block_start", {"type": "content_block_start", "index": i,
+                                                "content_block": {"type": "text", "text": ""}}),
+                       ("content_block_delta", {"type": "content_block_delta", "index": i,
+                                                "delta": {"type": "text_delta", "text": block["text"]}})]
+        else:
+            events.append(("content_block_start", {"type": "content_block_start", "index": i, "content_block": block}))
+        events.append(("content_block_stop", {"type": "content_block_stop", "index": i}))
+    events += [("message_delta", {"type": "message_delta",
+                                  "delta": {"stop_reason": message["stop_reason"], "stop_sequence": None,
+                                            "stop_details": message.get("stop_details")},
+                                  "usage": {"output_tokens": message["usage"]["output_tokens"]}}),
+               ("message_stop", {"type": "message_stop"})]
+    body = "".join(f"event: {name}\ndata: {json.dumps(data)}\n\n" for name, data in events)
+    return httpx2.Response(200, headers={"content-type": "text/event-stream"}, content=body.encode())
+
+
 async def test_anthropic_request_shape_and_parsing():
     seen = {}
 
@@ -48,14 +71,16 @@ async def test_anthropic_request_shape_and_parsing():
         seen["url"] = str(request.url)
         seen["beta"] = request.headers.get("anthropic-beta", "")
         seen["body"] = json.loads(request.content)
-        return httpx2.Response(200, json=_message("claude-opus-5-5"))
+        return _stream(_message("claude-opus-5-5"))
 
     result = await _anthropic(handler).generate(_request(), "claude-opus-5-5")
     body = seen["body"]
     assert seen["url"].endswith("/v1/messages")
+    assert body["stream"] is True  # long answers stream instead of holding one HTTP request open
     assert "server-side-fallback-2026-07-01" in seen["beta"]
     assert body["fallbacks"] == "default"
-    assert body["model"] == "claude-opus-5-5" and body["max_tokens"] == 4000
+    assert body["model"] == "claude-opus-5-5"
+    assert body["max_tokens"] == 4000 + 2000  # the answer's budget plus room to think at effort low
     assert body["system"] == "You are the Finance Director."
     assert body["output_config"]["effort"] == "low"
     assert body["output_config"]["format"]["type"] == "json_schema"
@@ -64,21 +89,44 @@ async def test_anthropic_request_shape_and_parsing():
     assert (result.input_tokens, result.output_tokens, result.provider) == (120, 45, "anthropic")
 
 
+def test_anthropic_room_to_think():
+    provider = AnthropicProvider(Settings(anthropic_api_key="k"))
+    request = LLMRequest(system="s", prompt="p", max_tokens=8000, effort="high")
+    assert provider.output_budget(request, "claude-opus-5-5") == 8000 + 12000
+    assert provider.output_budget(LLMRequest(system="s", prompt="p", max_tokens=8000), "claude-haiku-5-5") == 14000
+    assert provider.output_budget(LLMRequest(system="s", prompt="p", max_tokens=60000, effort="max"),
+                                  "claude-opus-5-5") == 64000
+    assert provider.output_budget(request, "claude-haiku-4-5") == 8000  # thinks only when asked to
+
+
 async def test_anthropic_haiku_has_no_fallbacks():
     seen = {}
 
     def handler(request: httpx2.Request) -> httpx2.Response:
         seen["body"] = json.loads(request.content)
         seen["beta"] = request.headers.get("anthropic-beta", "")
-        return httpx2.Response(200, json=_message("claude-haiku-5-5"))
+        return _stream(_message("claude-haiku-5-5"))
 
     await _anthropic(handler).generate(_request(), "claude-haiku-5-5")
     assert "fallbacks" not in seen["body"] and "server-side-fallback" not in seen["beta"]
     assert seen["body"]["output_config"]["effort"] == "low"
 
 
+async def test_anthropic_reply_served_by_a_fallback_model():
+    reply = json.dumps(REVIEW)
+    message = _message("claude-opus-5-5", content=[
+        {"type": "text", "text": reply[:20]},
+        {"type": "fallback", "from": {"model": "claude-opus-5-5"}, "to": {"model": "claude-opus-5"},
+         "trigger": {"type": "refusal", "category": "cyber"}},
+        {"type": "text", "text": reply[20:]},
+    ])
+    result = await _anthropic(lambda r: _stream(message)).generate(_request(), "claude-opus-5-5")
+    assert result.model == "claude-opus-5"  # billed at the serving model's price
+    assert parse_output(o.FinanceReview, result.text).summary == "ok"  # it continued the partial answer
+
+
 async def test_anthropic_refusal_and_errors():
-    refusal = _anthropic(lambda r: httpx2.Response(200, json=_message(
+    refusal = _anthropic(lambda r: _stream(_message(
         "claude-opus-5-5", stop_reason="refusal", text="",
         stop_details={"type": "refusal", "category": "cyber", "explanation": "x"})))
     with pytest.raises(ModelRefusal, match="cyber"):
@@ -89,9 +137,10 @@ async def test_anthropic_refusal_and_errors():
     with pytest.raises(ProviderError):
         await overloaded.generate(_request(), "claude-opus-5-5")
 
-    truncated = _anthropic(lambda r: httpx2.Response(200, json=_message("claude-opus-5-5", stop_reason="max_tokens")))
-    with pytest.raises(ProviderError, match="truncated"):
+    truncated = _anthropic(lambda r: _stream(_message("claude-opus-5-5", stop_reason="max_tokens")))
+    with pytest.raises(ProviderError, match="truncated") as cut_off:
         await truncated.generate(_request(), "claude-opus-5-5")
+    assert cut_off.value.billed == (120, 45, "claude-opus-5-5")  # still charged: the gateway records it
 
 
 async def test_openai_request_shape_and_parsing():
