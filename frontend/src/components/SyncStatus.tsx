@@ -54,7 +54,14 @@ export default function SyncStatus() {
     return () => window.clearInterval(timer);
   }, []);
 
+  const startOnGitHub = problem ? workflowUrl(runner?.run_url) : null;
+
   const runNow = async () => {
+    if (startOnGitHub) {
+      // GitHub refuses the wake-up token, so asking the database to wake the agents would only fail again.
+      window.open(startOnGitHub, "_blank", "noopener");
+      return;
+    }
     setWaking(true);
     try {
       await wakeRunner();
@@ -70,7 +77,8 @@ export default function SyncStatus() {
         <span className={cx("size-2 shrink-0 rounded-full", PHASE[phase].dot)} />
         <span className="flex-1 truncate font-medium text-slate-200">{PHASE[phase].label}</span>
         {phase === "asleep" && (
-          <button onClick={runNow} disabled={waking} title="Start the agents' runner now"
+          <button onClick={runNow} disabled={waking}
+            title={startOnGitHub ? "Open the Agents workflow on GitHub and press Run workflow" : "Start the agents' runner now"}
             className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-indigo-300 hover:bg-slate-800 hover:text-indigo-200 disabled:opacity-50">
             <RefreshCw className={cx("size-3", waking && "animate-spin")} /> Run now
           </button>
@@ -87,8 +95,8 @@ export default function SyncStatus() {
           <AlertTriangle className="mt-0.5 size-3 shrink-0" /> <span>{problem}</span>
         </p>
       )}
-      {problem && workflowUrl(runner?.run_url) && (
-        <a href={workflowUrl(runner?.run_url)!} target="_blank" rel="noreferrer"
+      {startOnGitHub && (
+        <a href={startOnGitHub} target="_blank" rel="noreferrer"
           className="inline-flex items-center gap-1 text-indigo-300 hover:text-indigo-200">
           Start the agents on GitHub (Run workflow) <ExternalLink className="size-3" />
         </a>

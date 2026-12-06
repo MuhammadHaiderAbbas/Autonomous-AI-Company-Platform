@@ -80,12 +80,15 @@ async def _sign_in_exists(session, auth_id: uuid.UUID) -> bool | None:  # noqa: 
 
 class Runner:
     def __init__(self, *, budget: float = 1200, linger: float = 240, poll: float = 3, max_wait: float = 600,
-                 beat: float = 15, run_url: str = "", worker: Any = None, app: Any = None):
+                 beat: float = 15, owner_window: float = 90, run_url: str = "", worker: Any = None, app: Any = None):
         self.budget = budget        # seconds this run may take
         self.linger = linger        # seconds to stay after the owner's last change, for their next one
         self.poll = poll            # seconds between looks at the queue while waiting
         self.max_wait = max_wait    # longest wait for a task scheduled later before leaving it to the next run
         self.beat = beat            # seconds between reports while the run lasts (the dashboard allows 45)
+        # The owner counts as present for this long after their dashboard last asked for the agents' status (it asks
+        # every 8 to 30 seconds while open and visible). While they are, the run stays, and the next one follows it.
+        self.owner_window = owner_window
         self.run_url = run_url
         if worker is None:
             from app.orchestration.worker import Worker
@@ -135,12 +138,14 @@ class Runner:
                 if due is not None and due <= min(remaining, self.max_wait):
                     await asyncio.sleep(max(0.2, min(self.poll, due)))
                     continue
-                if time.monotonic() - self._last_activity < self.linger:
+                if time.monotonic() - self._last_activity < self.linger or await self.owner_present():
                     await asyncio.sleep(self.poll)
                     continue
                 break
             due = await self.worker.next_due_in()
-            self.more_work = due is not None and due < self.max_wait
+            # The workflow starts the next run with its own token, so the owner's dashboard keeps working without
+            # a wake-up token for as long as they have it open.
+            self.more_work = (due is not None and due < self.max_wait) or await self.owner_present()
         finally:
             if self._dirty:
                 await self.refresh_cache()
@@ -149,9 +154,19 @@ class Runner:
             await self._mark_finished()
         # A change sent while this run was finishing found it still reporting in, so the database did not wake a new
         # run for it. Ask the workflow to start one (it can, with its own token, even with no wake-up token).
-        if await self.pending():
+        if not self.more_work and await self.pending():
             self.more_work = True
+            await self._state(woken_at=func.now())
         return self.stats
+
+    async def owner_present(self) -> bool:
+        """Whether the owner's dashboard asked for the agents' status in the last ``owner_window`` seconds."""
+        if self.owner_window <= 0:
+            return False
+        async with new_session(Scope(system=True)) as session:
+            seen = (await session.execute(select(
+                RunnerState.owner_seen_at >= func.now() - timedelta(seconds=self.owner_window)))).scalar()
+        return bool(seen)
 
     async def _keep_reporting_in(self, stop: asyncio.Event) -> None:
         """Report in on a steady beat for the whole run: the dashboard calls the agents asleep after 45 seconds of
@@ -393,7 +408,10 @@ class Runner:
         await self._state(heartbeat_at=func.now())
 
     async def _mark_finished(self) -> None:
-        await self._state(heartbeat_at=None, finished_at=func.now())
+        # When the workflow is about to start the next run, say so: the dashboard shows "starting" for the minute
+        # GitHub takes, rather than calling the agents asleep and trying to wake them.
+        await self._state(heartbeat_at=None, finished_at=func.now(),
+                          **({"woken_at": func.now()} if self.more_work else {}))
 
     async def _state(self, **values: Any) -> None:
         async with new_session(Scope(system=True)) as session:
@@ -442,7 +460,8 @@ async def _main() -> Runner:
         run_url = (f"{os.environ.get('GITHUB_SERVER_URL', 'https://github.com')}/"
                    f"{os.environ.get('GITHUB_REPOSITORY', '')}/actions/runs/{os.environ['GITHUB_RUN_ID']}")
     runner = Runner(budget=float(os.environ.get("RUNNER_BUDGET_SECONDS", "1200")),
-                    linger=float(os.environ.get("RUNNER_LINGER_SECONDS", "240")), run_url=run_url)
+                    linger=float(os.environ.get("RUNNER_LINGER_SECONDS", "240")),
+                    owner_window=float(os.environ.get("RUNNER_OWNER_SECONDS", "90")), run_url=run_url)
     try:
         await runner.run()
     finally:

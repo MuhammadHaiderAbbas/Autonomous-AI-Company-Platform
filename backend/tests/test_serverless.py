@@ -11,6 +11,7 @@ import asyncio
 import html
 import json
 import random
+import time
 import uuid
 
 import pytest
@@ -73,6 +74,7 @@ def _account() -> dict:
 
 
 def _runner(**kwargs) -> Runner:
+    kwargs.setdefault("owner_window", 0)  # most tests have a signed-in owner but want the run to end promptly
     return Runner(worker=kwargs.pop("worker", None) or make_worker(), **kwargs)
 
 
@@ -466,6 +468,68 @@ async def test_a_change_sent_while_a_run_finishes_starts_the_next_run(serverless
     assert runner.more_work is True  # the workflow starts the next run, which carries it out
     assert await _runner().process_commands() >= 1
     assert await _runner().pending() == 0
+
+
+async def test_the_agents_stay_awake_while_the_owner_has_the_dashboard_open(serverless):
+    """Without a working wake-up token, only GitHub's schedule (which can take hours) would start a run for a change
+    made in the dashboard. So while the owner's dashboard keeps asking for the agents' status, the run stays and
+    carries out their changes, and when its time is up the workflow starts the next one; once they leave, it ends."""
+    account = await _linked_account()
+    runner = _runner(budget=1.5, linger=0, poll=0.05, owner_window=60)
+    watching = asyncio.Event()
+    watching.set()
+    results: list[dict] = []
+
+    async def owner() -> None:
+        sent = None
+        while watching.is_set():
+            await rpc("acos_dashboard_session", {}, auth=account)  # the dashboard's status poll
+            if sent is None:
+                await asyncio.sleep(0.3)  # after the run has had nothing to do, the owner makes a change
+                sent = await rpc("acos_dashboard_send", {"method": "POST", "path": "/companies",
+                                                         "body": {"name": "Watched Co", "ai_budget_limit": "5"}},
+                                 auth=account)
+            results.append(await rpc("acos_dashboard_result", {"id": sent["id"]}, auth=account))
+            await asyncio.sleep(0.1)
+
+    dashboard = asyncio.create_task(owner())
+    started = time.monotonic()
+    await runner.run()
+    took = time.monotonic() - started
+    watching.clear()
+    await dashboard
+    assert took >= 1.5  # it stayed for its whole budget, with nothing else to do but serve the owner
+    assert any(r["done"] and r["status"] == 201 for r in results)
+    assert runner.more_work is True  # the workflow starts the next run
+    session = await rpc("acos_dashboard_session", {}, auth=account)
+    assert session["runner"]["woken_at"] >= session["runner"]["finished_at"]  # the dashboard shows "starting"
+
+    # The owner closed the dashboard: once they count as gone, a run ends as soon as it has nothing to do.
+    async with new_session() as s:
+        await s.execute(text("UPDATE runner_state SET owner_seen_at = now() - interval '2 minutes' WHERE id"))
+        await s.commit()
+    runner = _runner(budget=30, linger=0, poll=0.05, owner_window=60)
+    started = time.monotonic()
+    await runner.run()
+    assert time.monotonic() - started < 10 and runner.more_work is False
+
+
+async def test_the_dashboard_records_the_owners_visits_sparingly(serverless):
+    """Only a linked owner counts, and a dashboard left open writes at most every 20 seconds, not on every poll."""
+    async def seen():
+        async with new_session() as s:
+            return (await s.execute(text("SELECT owner_seen_at FROM runner_state"))).scalar()
+
+    async with new_session() as s:
+        await s.execute(text("UPDATE runner_state SET owner_seen_at = NULL WHERE id"))
+        await s.commit()
+    await rpc("acos_dashboard_session", {}, auth=_account())  # signed in, not linked
+    assert await seen() is None
+    account = await _linked_account()
+    first = await seen()
+    assert first is not None
+    await rpc("acos_dashboard_session", {}, auth=account)
+    assert await seen() == first
 
 
 async def test_the_owner_is_served_while_a_task_runs(serverless):

@@ -53,6 +53,11 @@ When you outgrow it, move the agents to a server (a small VPS) and keep the same
     minute or two, sometimes longer.
   - Without the wake-up token from step 5, the runner only starts on its schedule. GitHub runs scheduled workflows
     when it has capacity, so the gap can be hours rather than 20 minutes.
+  - **The agents stay awake while your dashboard is open** (in a visible tab). The dashboard checks on them every 8
+    to 30 seconds, and a run doesn't end while it does: when its 20 minutes are up, it starts the next run itself,
+    with the workflow's own token. So after one start, whether by the wake-up token, the schedule or **Run workflow**
+    on GitHub, changes keep being picked up in seconds until you close the tab or switch away from it for about a
+    minute and a half. `RUNNER_OWNER_SECONDS` in the workflow sets that time; `0` turns this off.
 - **No live activity stream.** The dashboard polls instead. "Data from …" at the bottom of the menu says how fresh it
   is.
 - **Run logs are public** in a public repository. The runner keeps its logs short (`QUIET_LOGS`): counts and timings,
@@ -222,8 +227,9 @@ ran it.
 
 This token is separate from the one you give the agents in the dashboard (step 8). It can only start workflows in
 this repository. Don't regenerate it afterwards: a regenerated or expired token stops working at once. When GitHub
-rejects it, the dashboard's sidebar says so under the agents' status, links to the workflow's page on GitHub (where
-**Run workflow** starts the agents by hand), and the agents otherwise start only on GitHub's schedule.
+rejects it, the dashboard's sidebar says so under the agents' status, and its **Run now** button opens the
+workflow's page on GitHub, where **Run workflow** starts the agents by hand. Once they are running they stay awake
+while the dashboard is open (see "What to expect"); otherwise they start only on GitHub's schedule.
 
 If the sidebar says GitHub won't let the token start the agents (GitHub answers 403, "Resource not accessible by
 personal access token"), the token lacks a permission: on GitHub open that token (it is listed with its expiry

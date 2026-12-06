@@ -418,9 +418,8 @@ async def ceo_evaluate(ctx: TaskContext) -> Finalizer:
         company.pause_reason = "awaiting_owner"
         if researcher is None:
             title = "No qualifying opportunity, and research is switched off"
-            ask = ("The research director is disabled, so no more research can run. Enable it on the Organisation "
-                   "page and approve to continue research with the CEO's latest brief, or reject to keep the "
-                   "company paused.")
+            ask = ("The research director is disabled, so no more research can run. Approve to switch it back on "
+                   "and continue research with the CEO's latest brief, or reject to keep the company paused.")
         else:
             title = f"No qualifying opportunity after {research_round} research rounds"
             ask = "Approve to allow two more research rounds with the CEO's latest brief, or reject to keep the " \

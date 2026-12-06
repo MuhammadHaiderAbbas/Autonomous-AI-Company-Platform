@@ -264,7 +264,7 @@ export function wakeProblem(r: RunnerState): string | null {
     return "GitHub won't let the wake-up token start the agents: on GitHub, open the token kept in Vault as " +
       "acos_dispatch_token (Settings → Developer settings → Fine-grained tokens), give it this repository and " +
       "Actions: Read and write, and save. Changes apply at once; Vault needs no update. Until then, start the " +
-      "agents on GitHub.";
+      "agents on GitHub: once they are running they stay awake while this dashboard is open.";
   }
   if (wake.status !== null && (wake.status < 200 || wake.status >= 300)) {
     return `GitHub answered ${wake.status} to the wake-up call. The agents start on GitHub's schedule instead.`;

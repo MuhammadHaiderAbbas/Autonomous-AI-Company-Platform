@@ -66,6 +66,8 @@ jobs:
       QUIET_LOGS: "true"
       RUNNER_BUDGET_SECONDS: "1200"
       RUNNER_LINGER_SECONDS: "240"
+      # While the owner's dashboard is open (it checks on the agents every 8-30 s), runs follow one another.
+      RUNNER_OWNER_SECONDS: "90"
     steps:
       - uses: actions/checkout@v5
       - uses: astral-sh/setup-uv@v7
@@ -85,7 +87,7 @@ jobs:
         id: agents
         if: steps.credentials.outputs.enabled == 'true'
         run: uv run --no-sync python -m app.serverless
-      - name: Start the next run (tasks are due soon)
+      - name: Start the next run (tasks are due soon, or the owner is watching)
         if: steps.agents.outputs.more_work == 'true'
         env:
           GH_TOKEN: ${{ github.token }}

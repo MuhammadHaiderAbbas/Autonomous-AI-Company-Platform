@@ -156,7 +156,8 @@ async def test_weak_evidence_is_never_selected(client):
 
 async def test_switching_research_off_mid_cycle_asks_the_owner_instead_of_failing(client):
     """The owner disabled the research director while the CEO was evaluating research. The CEO can't ask for more
-    research, so it asks the owner, who is told what to do; nothing fails and no model call is wasted on a retry."""
+    research, so it asks the owner; nothing fails and no model call is wasted on a retry. Approving means "carry on
+    researching", so it switches the research director back on (and says so in the audit log)."""
     owner = await register(client)
     cid = (await create_company(client, owner, settings={"max_research_rounds": 3}))["id"]
     await client.post(f"/companies/{cid}/start", headers=owner, json={})
@@ -173,16 +174,13 @@ async def test_switching_research_off_mid_cycle_asks_the_owner_instead_of_failin
     assert not [t for t in tasks if t["status"] == "failed"]
     approval = next(a for a in await _get(client, owner, f"/companies/{cid}/approvals") if a["status"] == "pending")
     assert approval["title"] == "No qualifying opportunity, and research is switched off"
-    assert "Enable it on the Organisation page" in approval["description"]
+    assert "Approve to switch it back on" in approval["description"]
 
-    # Approving while research is still off is refused with the reason, and the approval stays open.
-    refused = await client.post(f"/approvals/{approval['id']}/approve", headers=owner)
-    assert refused.status_code == 409 and "is disabled" in refused.json()["detail"]
-    assert next(a for a in await _get(client, owner, f"/companies/{cid}/approvals")
-                if a["id"] == approval["id"])["status"] == "pending"
-
-    await client.patch(f"/companies/{cid}/agents/{scout['id']}", headers=owner, json={"status": "idle"})
     assert (await client.post(f"/approvals/{approval['id']}/approve", headers=owner)).status_code == 200
+    agents = await _get(client, owner, f"/companies/{cid}/agents")
+    assert next(a for a in agents if a["id"] == scout["id"])["status"] != "disabled"
+    log = await _get(client, owner, f"/companies/{cid}/audit")
+    assert any(e["action"] == "agent.updated" and "back on" in e["summary"] for e in log)
     await make_worker().drain()
     company = await _get(client, owner, f"/companies/{cid}")
     assert company["stage"] == "build_ready" and company["settings"]["max_research_rounds"] == 3

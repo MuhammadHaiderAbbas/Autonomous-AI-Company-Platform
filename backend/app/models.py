@@ -582,6 +582,7 @@ class RunnerState(Base):
     finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     refreshed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     run_url: Mapped[str] = mapped_column(Text, server_default="")
+    owner_seen_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))  # the owner's dashboard is open
 
 
 class RateLimit(Base):

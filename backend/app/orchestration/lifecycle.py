@@ -15,9 +15,9 @@ from app.audit import audit
 from app.config import get_settings
 from app.db import Scope, set_scope
 from app.memory.store import remember
-from app.models import Approval, Build, Company, Product, PullRequest, Task
+from app.models import Agent, Approval, Build, Company, Product, PullRequest, Task
 from app.orchestration.bootstrap import create_founding_team
-from app.orchestration.engine import LimitExceeded, TaskFailure, enqueue, find_agent
+from app.orchestration.engine import LimitExceeded, TaskFailure, active_agent, enqueue, find_agent
 
 DEFAULT_OBJECTIVE = (
     "Discover a real, evidenced problem in an IT market that customers would pay to solve, choose the most "
@@ -180,6 +180,18 @@ async def resolve_approval(
             settings["max_research_rounds"] = max(current, next_round + 1)  # room for two more rounds
             company.settings = settings
             parent = await session.get(Task, approval.task_id) if approval.task_id else None
+            if await active_agent(session, company.id, "research_director") is None:
+                # Approving means "carry on researching", which needs the research director: switch it back on.
+                scout = (await session.execute(
+                    select(Agent).where(Agent.company_id == company.id, Agent.role == "research_director",
+                                        Agent.status == "disabled").order_by(Agent.created_at).limit(1)
+                )).scalar_one_or_none()
+                if scout is not None:
+                    scout.status = "idle"
+                    audit(session, action="agent.updated", company_id=company.id, actor_type="user",
+                          actor_id=user_id, actor_name="Owner", resource_type="agent", resource_id=scout.id,
+                          summary=f"Switched {scout.name} back on by approving more research",
+                          metadata={"status": "idle"})
             try:
                 ceo = await find_agent(session, company.id, "ceo")
                 await enqueue(session, company=company, kind="research.discover",

@@ -421,6 +421,12 @@ The API and the worker are unchanged; they run inside a short-lived process inst
 
   It calls `acos_ops.dispatch()` when that function exists. That function is created by the project owner, outside
   ACOS's migrations, and posts GitHub's `workflow_dispatch` through `pg_net` with a token from Supabase Vault.
+- **Staying awake for the owner.** `acos_dashboard_session()`, which the dashboard polls every 8 to 30 seconds while
+  it is open and visible, sets `runner_state.owner_seen_at` for a linked owner (at most every 20 seconds). While that
+  is under `RUNNER_OWNER_SECONDS` (90) old, a run doesn't end for lack of work. When its budget runs out it reports
+  `more_work`, and the workflow starts the next run with its own `GITHUB_TOKEN`. A run that hands over this way sets
+  `woken_at` as it finishes, so the dashboard shows "starting" for the gap instead of trying to wake the runner.
+  This keeps the dashboard responsive without the wake-up token, once a run has started.
 - **Public pages.** `acos_public_signup`, `acos_public_visit` and `acos_public_app_open` repeat the checks of the
   server's public endpoints:
   - rate limits, kept in the `rate_limits` table, so they are shared by every caller;
