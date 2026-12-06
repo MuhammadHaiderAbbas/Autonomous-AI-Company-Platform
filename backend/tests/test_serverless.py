@@ -499,6 +499,25 @@ async def test_the_owner_is_served_while_a_task_runs(serverless):
     assert seen["later_heartbeat"] > seen["first_heartbeat"]
 
 
+async def test_the_run_reports_in_while_it_refreshes_the_dashboard(serverless):
+    """The dashboard calls the agents asleep after 45 seconds without a report. Refreshing its cache can take a
+    while (the database is far from GitHub's runners), and the run keeps reporting in meanwhile."""
+    account = await _linked_account()
+    runner = _runner(budget=30, linger=0, poll=0.05, beat=0.05)
+    refresh = runner.refresh_cache
+    beats: list[str] = []
+
+    async def slow_refresh() -> None:
+        beats.append((await rpc("acos_dashboard_session", {}, auth=account))["runner"]["heartbeat_at"])
+        await asyncio.sleep(0.5)
+        beats.append((await rpc("acos_dashboard_session", {}, auth=account))["runner"]["heartbeat_at"])
+        await refresh()
+
+    runner.refresh_cache = slow_refresh
+    await runner.run()
+    assert beats[1] > beats[0]
+
+
 async def test_a_run_carries_out_changes_runs_the_agents_and_reports_in(serverless):
     account = await _linked_account()
     sent = await rpc("acos_dashboard_send", {"method": "POST", "path": "/companies",

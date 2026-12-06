@@ -50,6 +50,7 @@ LAUNCH_PATHS = ("/metrics?days=30", "/signups", "/drafts", "/preview")
 # The same rule as acos_dashboard_path_ok() in migration 0005, checked again here.
 PATH_RE = re.compile(r"^/[A-Za-z0-9/_.,=&%?:~-]*$")
 MAX_BODY_CHARS = 2_000_000
+REFRESH_CONCURRENCY = 6  # pages fetched at once when refreshing the cache (the pool has 5 + 10 connections)
 KEEP_WANTED = timedelta(days=7)
 
 
@@ -79,11 +80,12 @@ async def _sign_in_exists(session, auth_id: uuid.UUID) -> bool | None:  # noqa: 
 
 class Runner:
     def __init__(self, *, budget: float = 1200, linger: float = 240, poll: float = 3, max_wait: float = 600,
-                 run_url: str = "", worker: Any = None, app: Any = None):
+                 beat: float = 15, run_url: str = "", worker: Any = None, app: Any = None):
         self.budget = budget        # seconds this run may take
         self.linger = linger        # seconds to stay after the owner's last change, for their next one
         self.poll = poll            # seconds between looks at the queue while waiting
         self.max_wait = max_wait    # longest wait for a task scheduled later before leaving it to the next run
+        self.beat = beat            # seconds between reports while the run lasts (the dashboard allows 45)
         self.run_url = run_url
         if worker is None:
             from app.orchestration.worker import Worker
@@ -110,6 +112,8 @@ class Runner:
         except Exception:
             log.exception("could not recover stale tasks")
         await self.worker.sync_revenue()  # each run reads new payments from Stripe (there is no webhook)
+        stop_reporting = asyncio.Event()
+        reporting = asyncio.create_task(self._keep_reporting_in(stop_reporting))
         try:
             while True:
                 await self._heartbeat()
@@ -140,12 +144,28 @@ class Runner:
         finally:
             if self._dirty:
                 await self.refresh_cache()
+            stop_reporting.set()
+            await reporting
             await self._mark_finished()
         # A change sent while this run was finishing found it still reporting in, so the database did not wake a new
         # run for it. Ask the workflow to start one (it can, with its own token, even with no wake-up token).
         if await self.pending():
             self.more_work = True
         return self.stats
+
+    async def _keep_reporting_in(self, stop: asyncio.Event) -> None:
+        """Report in on a steady beat for the whole run: the dashboard calls the agents asleep after 45 seconds of
+        silence (and tries to wake them), whatever the run is busy with (a long task, a cache refresh)."""
+        while True:
+            try:
+                await asyncio.wait_for(stop.wait(), timeout=self.beat)
+                return
+            except TimeoutError:
+                pass
+            try:
+                await self._heartbeat()
+            except Exception:
+                log.warning("could not report in")
 
     async def _serve_owner(self) -> int:
         """Link accounts and carry out the owner's changes; returns how many there were."""
@@ -327,24 +347,30 @@ class Runner:
         self.stats["refreshes"] += 1
 
     async def _refresh_user(self, user_id: uuid.UUID, wanted: Iterable[str]) -> None:
-        results: dict[str, tuple[int, str, str]] = {}
+        # Several at a time: each page is a few database round trips, and the database is far from the runner
+        # (one after another, a company's pages took a minute).
+        limit = asyncio.Semaphore(REFRESH_CONCURRENCY)
+        fetches: dict[str, asyncio.Task] = {}
 
-        async def get(path: str) -> tuple[int, str, str]:
-            if path not in results:
-                results[path] = await self._call(user_id, "GET", path)
-            return results[path]
+        async def fetch(path: str) -> tuple[int, str, str]:
+            async with limit:
+                return await self._call(user_id, "GET", path)
 
-        for path in USER_PATHS:
-            await get(path)
-        for company_id in _ids(results["/companies"]):
-            for suffix in COMPANY_PATHS:
-                await get(f"/companies/{company_id}{suffix}")
-            for launch_id in _ids(results[f"/companies/{company_id}/launches"]):
-                for suffix in LAUNCH_PATHS:
-                    await get(f"/companies/{company_id}/launches/{launch_id}{suffix}")
-        for path in wanted:
-            if path_allowed(path):
-                await get(path)
+        def get(path: str) -> asyncio.Task:
+            if path not in fetches:
+                fetches[path] = asyncio.create_task(fetch(path))
+            return fetches[path]
+
+        async def all_of(paths: Iterable[str]) -> list[tuple[int, str, str]]:
+            return list(await asyncio.gather(*(get(path) for path in paths)))
+
+        await all_of([*USER_PATHS, *(path for path in wanted if path_allowed(path))])
+        companies = _ids(get("/companies").result())
+        await all_of(f"/companies/{company_id}{suffix}" for company_id in companies for suffix in COMPANY_PATHS)
+        await all_of(f"/companies/{company_id}/launches/{launch_id}{suffix}" for company_id in companies
+                     for launch_id in _ids(get(f"/companies/{company_id}/launches").result())
+                     for suffix in LAUNCH_PATHS)
+        results = {path: task.result() for path, task in fetches.items()}
         now = datetime.now(UTC)
         rows = [{"user_id": user_id, "path": path, "status": status, "content_type": content_type,
                  "body": body[:MAX_BODY_CHARS], "refreshed_at": now}
