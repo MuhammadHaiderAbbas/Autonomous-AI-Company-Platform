@@ -87,6 +87,12 @@ export default function SyncStatus() {
           <AlertTriangle className="mt-0.5 size-3 shrink-0" /> <span>{problem}</span>
         </p>
       )}
+      {problem && workflowUrl(runner?.run_url) && (
+        <a href={workflowUrl(runner?.run_url)!} target="_blank" rel="noreferrer"
+          className="inline-flex items-center gap-1 text-indigo-300 hover:text-indigo-200">
+          Start the agents on GitHub (Run workflow) <ExternalLink className="size-3" />
+        </a>
+      )}
       {runner?.run_url && (
         <a href={runner.run_url} target="_blank" rel="noreferrer"
           className="inline-flex items-center gap-1 text-slate-500 hover:text-slate-300">
@@ -95,4 +101,10 @@ export default function SyncStatus() {
       )}
     </div>
   );
+}
+
+/** The Agents workflow's page on GitHub, where "Run workflow" starts a run by hand. */
+function workflowUrl(runUrl: string | null | undefined): string | null {
+  const match = runUrl?.match(/^(https:\/\/github\.com\/[^/]+\/[^/]+)\/actions\/runs\/\d+/);
+  return match ? `${match[1]}/actions/workflows/agents.yml` : null;
 }

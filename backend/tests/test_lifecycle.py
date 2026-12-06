@@ -154,6 +154,46 @@ async def test_weak_evidence_is_never_selected(client):
     assert company["stage"] == "build_ready" and company["settings"]["max_research_rounds"] == 4
 
 
+async def test_switching_research_off_mid_cycle_asks_the_owner_instead_of_failing(client):
+    """The owner disabled the research director while the CEO was evaluating research. The CEO can't ask for more
+    research, so it asks the owner, who is told what to do; nothing fails and no model call is wasted on a retry."""
+    owner = await register(client)
+    cid = (await create_company(client, owner, settings={"max_research_rounds": 3}))["id"]
+    await client.post(f"/companies/{cid}/start", headers=owner, json={})
+    worker = make_worker(providers={"github"})  # one provider: nothing can qualify yet
+    assert await worker.run_once() and await worker.run_once()  # the CEO's plan, research round 1
+    scout = next(a for a in await _get(client, owner, f"/companies/{cid}/agents") if a["role"] == "research_director")
+    r = await client.patch(f"/companies/{cid}/agents/{scout['id']}", headers=owner, json={"status": "disabled"})
+    assert r.status_code == 200
+
+    await worker.drain()  # the CEO evaluates round 1
+    company = await _get(client, owner, f"/companies/{cid}")
+    assert company["status"] == "paused" and company["pause_reason"] == "awaiting_owner"
+    tasks = await _get(client, owner, f"/companies/{cid}/tasks")
+    assert not [t for t in tasks if t["status"] == "failed"]
+    approval = next(a for a in await _get(client, owner, f"/companies/{cid}/approvals") if a["status"] == "pending")
+    assert approval["title"] == "No qualifying opportunity, and research is switched off"
+    assert "Enable it on the Organisation page" in approval["description"]
+
+    # Approving while research is still off is refused with the reason, and the approval stays open.
+    refused = await client.post(f"/approvals/{approval['id']}/approve", headers=owner)
+    assert refused.status_code == 409 and "is disabled" in refused.json()["detail"]
+    assert next(a for a in await _get(client, owner, f"/companies/{cid}/approvals")
+                if a["id"] == approval["id"])["status"] == "pending"
+
+    await client.patch(f"/companies/{cid}/agents/{scout['id']}", headers=owner, json={"status": "idle"})
+    assert (await client.post(f"/approvals/{approval['id']}/approve", headers=owner)).status_code == 200
+    await make_worker().drain()
+    company = await _get(client, owner, f"/companies/{cid}")
+    assert company["stage"] == "build_ready" and company["settings"]["max_research_rounds"] == 3
+
+    # A new cycle needs research: with the research director off, starting one is refused straight away.
+    await client.patch(f"/companies/{cid}/agents/{scout['id']}", headers=owner, json={"status": "disabled"})
+    refused = await client.post(f"/companies/{cid}/start", headers=owner, json={})
+    assert refused.status_code == 409 and scout["name"] in refused.json()["detail"]
+    assert (await _get(client, owner, f"/companies/{cid}"))["status"] == "idle"
+
+
 class PricedSimulation(MockProvider):
     """Simulated outputs, billed as if they came from Anthropic models (to exercise budget enforcement)."""
 

@@ -94,14 +94,15 @@ class Runner:
         self._transport = httpx.ASGITransport(app=app)
         self.stats = {"claims": 0, "commands": 0, "tasks": 0, "refreshes": 0}
         self.more_work = False
+        self._last_activity = time.monotonic()  # the owner's last change
+        self._last_refresh = 0.0
+        self._dirty = True  # the dashboard's cache is behind
 
     # --- the run ------------------------------------------------------------------------------------------------
 
     async def run(self) -> dict[str, int]:
         started = time.monotonic()
-        last_activity = started
-        last_refresh = 0.0
-        dirty = True  # refresh the cache at least once per run
+        self._last_activity, self._last_refresh, self._dirty = started, 0.0, True  # refresh at least once per run
         await self._mark_started()
         await self._housekeeping()
         try:
@@ -112,17 +113,15 @@ class Runner:
         try:
             while True:
                 await self._heartbeat()
-                acted = await self.process_claims() + await self.process_commands() + await self._unfetched()
-                worked = await self._work(deadline=started + self.budget)
+                acted = await self._serve_owner()
+                worked = await self._work_and_serve(deadline=started + self.budget)
                 now = time.monotonic()
-                if acted:
-                    last_activity = now
-                if acted or worked:
-                    dirty = True
+                if worked:
+                    self._dirty = True
                 # Also every so often while the run lasts: signups and visits arrive without going through here.
-                if (dirty and (acted or not worked or now - last_refresh > 20)) or now - last_refresh > 30:
-                    await self.refresh_cache()
-                    last_refresh, dirty = time.monotonic(), False
+                if (self._dirty and (acted or not worked or now - self._last_refresh > 20)) \
+                        or now - self._last_refresh > 30:
+                    await self._refresh()
                 remaining = started + self.budget - time.monotonic()
                 if remaining <= 0:
                     break
@@ -132,14 +131,14 @@ class Runner:
                 if due is not None and due <= min(remaining, self.max_wait):
                     await asyncio.sleep(max(0.2, min(self.poll, due)))
                     continue
-                if time.monotonic() - last_activity < self.linger:
+                if time.monotonic() - self._last_activity < self.linger:
                     await asyncio.sleep(self.poll)
                     continue
                 break
             due = await self.worker.next_due_in()
             self.more_work = due is not None and due < self.max_wait
         finally:
-            if dirty:
+            if self._dirty:
                 await self.refresh_cache()
             await self._mark_finished()
         # A change sent while this run was finishing found it still reporting in, so the database did not wake a new
@@ -147,6 +146,50 @@ class Runner:
         if await self.pending():
             self.more_work = True
         return self.stats
+
+    async def _serve_owner(self) -> int:
+        """Link accounts and carry out the owner's changes; returns how many there were."""
+        acted = await self.process_claims() + await self.process_commands() + await self._unfetched()
+        if acted:
+            self._last_activity = time.monotonic()
+            self._dirty = True
+        return acted
+
+    async def _refresh(self) -> None:
+        self._dirty = False  # a change made while refreshing marks it again
+        await self.refresh_cache()
+        self._last_refresh = time.monotonic()
+
+    async def _work_and_serve(self, deadline: float) -> bool:
+        """Run due tasks, and keep serving the owner while they run.
+
+        One task can take minutes (a slow model, a long answer). Meanwhile the run keeps reporting in, carries out
+        the owner's changes and refreshes what the dashboard shows, so the dashboard doesn't look stuck.
+        """
+        done = asyncio.Event()
+
+        async def serve_meanwhile() -> None:
+            while True:
+                try:
+                    await asyncio.wait_for(done.wait(), timeout=self.poll)
+                    return
+                except TimeoutError:
+                    pass
+                try:
+                    await self._heartbeat()
+                    acted = await self._serve_owner()
+                    since = time.monotonic() - self._last_refresh
+                    if (self._dirty and (acted or since > 10)) or since > 30:
+                        await self._refresh()
+                except Exception:
+                    log.exception("could not serve the owner while agents work")
+
+        helper = asyncio.create_task(serve_meanwhile())
+        try:
+            return await self._work(deadline)
+        finally:
+            done.set()
+            await helper
 
     async def _work(self, deadline: float, slice_seconds: float = 30) -> bool:
         """Run due tasks for up to slice_seconds (then come back to the owner's changes)."""

@@ -78,8 +78,9 @@ def company_settings(company: Company) -> dict[str, Any]:
 # ---------------------------------------------------------------------------------------------------
 
 
-async def find_agent(session: AsyncSession, company_id: uuid.UUID, role: str) -> Agent:
-    agent = (
+async def active_agent(session: AsyncSession, company_id: uuid.UUID, role: str) -> Agent | None:
+    """The company's agent for this role, unless the owner disabled it."""
+    return (
         await session.execute(
             select(Agent)
             .where(Agent.company_id == company_id, Agent.role == role, Agent.status != "disabled")
@@ -87,7 +88,17 @@ async def find_agent(session: AsyncSession, company_id: uuid.UUID, role: str) ->
             .limit(1)
         )
     ).scalar_one_or_none()
+
+
+async def find_agent(session: AsyncSession, company_id: uuid.UUID, role: str) -> Agent:
+    agent = await active_agent(session, company_id, role)
     if agent is None:
+        disabled = (await session.execute(
+            select(Agent.name, Agent.title).where(Agent.company_id == company_id, Agent.role == role).limit(1)
+        )).first()
+        if disabled is not None:
+            raise TaskFailure(f"{disabled.name} ({disabled.title}) is disabled, and this work needs it. "
+                              "Enable it on the Organisation page, then try again.")
         raise TaskFailure(f"No active agent with role '{role}'")
     return agent
 

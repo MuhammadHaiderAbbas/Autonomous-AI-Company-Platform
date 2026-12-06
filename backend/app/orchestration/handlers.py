@@ -33,6 +33,7 @@ from app.orchestration.build import build_kinds as _build_kinds
 from app.orchestration.engine import (
     Finalizer,
     TaskContext,
+    active_agent,
     company_settings,
     create_approval,
     enqueue,
@@ -339,8 +340,14 @@ async def ceo_evaluate(ctx: TaskContext) -> Finalizer:
                 .order_by(Opportunity.qualifies.desc(), Opportunity.score.desc()).limit(10)
             )
         ).scalars().all()
+        # The owner can switch the research director off; then the CEO decides with the research it has.
+        research_on = await active_agent(session, ctx.company.id, "research_director") is not None
     refs = {f"O{i}": x for i, x in enumerate(candidates, start=1)}
     views = [_opportunity_view(ref, x) for ref, x in refs.items()]
+    research_note = "" if research_on else (
+        "\nThe owner has disabled the research director, so no more research can run this cycle. Select an "
+        "opportunity that meets the criteria if there is one; choose 'continue_research' only if none does, and "
+        "the owner will be asked.\n")
     prompt = (
         _company_brief(ctx.company)
         + f"\nResearch round {research_round} of a maximum of {settings['max_research_rounds']}.\n"
@@ -348,7 +355,8 @@ async def ceo_evaluate(ctx: TaskContext) -> Finalizer:
         f"{settings['min_evidence_sources']} verified sources from at least {settings['min_evidence_providers']} "
         "independent providers, an identifiable target customer, a feasible MVP and no unresolved critical "
         "risk.\n"
-        f"\nCandidate opportunities:\n{_json(views) if views else '(none)'}\n"
+        + research_note
+        + f"\nCandidate opportunities:\n{_json(views) if views else '(none)'}\n"
         "\nTask: decide. Either select ONE opportunity that meets the selection criteria (action 'select', its "
         "ref, a product name and tagline), or, if none is convincing, continue research (action "
         "'continue_research') with a sharper research brief. Do not select anything that does not meet the "
@@ -396,7 +404,8 @@ async def ceo_evaluate(ctx: TaskContext) -> Finalizer:
         await session.execute(update(Opportunity).where(Opportunity.id.in_(candidate_ids)).values(status="rejected"))
         session.add(_decision(ctx, "continue_research", f"Continue research after round {research_round}",
                               evaluation.rationale, evaluation.model_dump()))
-        if research_round < settings["max_research_rounds"]:
+        researcher = await active_agent(session, company.id, "research_director")
+        if research_round < settings["max_research_rounds"] and researcher is not None:
             await enqueue(session, company=company, kind="research.discover",
                           title=f"Research round {research_round + 1}: discover IT opportunities",
                           parent=ctx.task, created_by_agent=ctx.agent,
@@ -407,12 +416,19 @@ async def ceo_evaluate(ctx: TaskContext) -> Finalizer:
 
         company.status = "paused"
         company.pause_reason = "awaiting_owner"
+        if researcher is None:
+            title = "No qualifying opportunity, and research is switched off"
+            ask = ("The research director is disabled, so no more research can run. Enable it on the Organisation "
+                   "page and approve to continue research with the CEO's latest brief, or reject to keep the "
+                   "company paused.")
+        else:
+            title = f"No qualifying opportunity after {research_round} research rounds"
+            ask = "Approve to allow two more research rounds with the CEO's latest brief, or reject to keep the " \
+                  "company paused."
         await create_approval(
-            session, company=company, action_type="escalation",
-            title=f"No qualifying opportunity after {research_round} research rounds",
+            session, company=company, action_type="escalation", title=title,
             description="The CEO did not find an opportunity that meets the evidence and score criteria. "
-            "Approve to allow two more research rounds with the CEO's latest brief, or reject to keep the "
-            "company paused.\n\nCEO's reasoning: " + evaluation.rationale,
+            + ask + "\n\nCEO's reasoning: " + evaluation.rationale,
             payload={"kind": "research_exhausted", "round": research_round,
                      "brief": evaluation.next_research_brief.model_dump()},
             requested_by=ctx.agent, task_id=ctx.task.id,
@@ -420,7 +436,8 @@ async def ceo_evaluate(ctx: TaskContext) -> Finalizer:
         send_message(session, company_id=company.id, task_id=ctx.task.id, message_type="escalation",
                      sender=ctx.agent.id, priority="high", requires_response=True,
                      payload={"summary": "Research rounds exhausted without a qualifying opportunity"})
-        return {"summary": "Research rounds exhausted; escalated to the owner.", **evaluation.model_dump()}
+        return {"summary": ("Research is switched off; escalated to the owner." if researcher is None
+                            else "Research rounds exhausted; escalated to the owner."), **evaluation.model_dump()}
 
     return finalize
 

@@ -261,8 +261,10 @@ export function wakeProblem(r: RunnerState): string | null {
   const fix = "Replace acos_dispatch_token in Supabase Vault (docs/SERVERLESS.md, step 5).";
   if (wake.status === 401) return `GitHub rejected the wake-up token: it expired or was revoked. ${fix}`;
   if (wake.status === 403 || wake.status === 404) {
-    return `The wake-up token can't start this repository's workflows: it needs Actions: Read and write on this ` +
-      `repository. ${fix}`;
+    return "GitHub won't let the wake-up token start the agents: on GitHub, open the token kept in Vault as " +
+      "acos_dispatch_token (Settings → Developer settings → Fine-grained tokens), give it this repository and " +
+      "Actions: Read and write, and save. Changes apply at once; Vault needs no update. Until then, start the " +
+      "agents on GitHub.";
   }
   if (wake.status !== null && (wake.status < 200 || wake.status >= 300)) {
     return `GitHub answered ${wake.status} to the wake-up call. The agents start on GitHub's schedule instead.`;

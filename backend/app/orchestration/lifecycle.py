@@ -17,7 +17,7 @@ from app.db import Scope, set_scope
 from app.memory.store import remember
 from app.models import Approval, Build, Company, Product, PullRequest, Task
 from app.orchestration.bootstrap import create_founding_team
-from app.orchestration.engine import LimitExceeded, enqueue, find_agent
+from app.orchestration.engine import LimitExceeded, TaskFailure, enqueue, find_agent
 
 DEFAULT_OBJECTIVE = (
     "Discover a real, evidenced problem in an IT market that customers would pay to solve, choose the most "
@@ -96,6 +96,11 @@ async def start_company(session: AsyncSession, company: Company, user_id: uuid.U
     if not active and await active_build(session, company):
         raise HTTPException(status.HTTP_409_CONFLICT,
                             "A build is in progress but has no work queued. Cancel it from the Products page.")
+    if not active:  # a new research cycle: refuse now rather than after the CEO's first (paid) call
+        try:
+            await find_agent(session, company.id, "research_director")
+        except TaskFailure as exc:
+            raise HTTPException(status.HTTP_409_CONFLICT, str(exc)) from exc
     if objective:
         company.objective = objective
     company.status = "running"
@@ -170,15 +175,18 @@ async def resolve_approval(
         elif payload.get("kind") == "research_exhausted":
             settings = dict(company.settings or {})
             defaults = get_settings().default_company_settings
-            current = settings.get("max_research_rounds", defaults["max_research_rounds"])
-            settings["max_research_rounds"] = int(current) + 2
-            company.settings = settings
-            ceo = await find_agent(session, company.id, "ceo")
-            parent = await session.get(Task, approval.task_id) if approval.task_id else None
+            current = int(settings.get("max_research_rounds", defaults["max_research_rounds"]))
             next_round = int(payload.get("round", 1)) + 1
-            await enqueue(session, company=company, kind="research.discover",
-                          title=f"Research round {next_round}: discover IT opportunities", parent=parent,
-                          created_by_agent=ceo, input={"round": next_round, "brief": payload["brief"]})
+            settings["max_research_rounds"] = max(current, next_round + 1)  # room for two more rounds
+            company.settings = settings
+            parent = await session.get(Task, approval.task_id) if approval.task_id else None
+            try:
+                ceo = await find_agent(session, company.id, "ceo")
+                await enqueue(session, company=company, kind="research.discover",
+                              title=f"Research round {next_round}: discover IT opportunities", parent=parent,
+                              created_by_agent=ceo, input={"round": next_round, "brief": payload["brief"]})
+            except TaskFailure as exc:  # e.g. the research director is still disabled: stays pending
+                raise HTTPException(status.HTTP_409_CONFLICT, str(exc)) from exc
         elif payload.get("kind") == "build_stuck":
             pr = await _build_pr(session, payload)
             pr.fix_attempts = 0

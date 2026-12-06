@@ -222,8 +222,14 @@ ran it.
 
 This token is separate from the one you give the agents in the dashboard (step 8). It can only start workflows in
 this repository. Don't regenerate it afterwards: a regenerated or expired token stops working at once. When GitHub
-rejects it, the dashboard's sidebar says so under the agents' status, and the agents start only on GitHub's schedule
-until you replace it.
+rejects it, the dashboard's sidebar says so under the agents' status, links to the workflow's page on GitHub (where
+**Run workflow** starts the agents by hand), and the agents otherwise start only on GitHub's schedule.
+
+If the sidebar says GitHub won't let the token start the agents (GitHub answers 403, "Resource not accessible by
+personal access token"), the token lacks a permission: on GitHub open that token (it is listed with its expiry
+date), check that **Repository access** includes this repository and **Actions** is **Read and write**, and save.
+Permission changes apply at once, and the token itself doesn't change, so Vault needs no update. Editing a different
+token (such as the one you gave the agents in step 8) has no effect here.
 
 ### 6. Rebuild the website and run the agents once
 

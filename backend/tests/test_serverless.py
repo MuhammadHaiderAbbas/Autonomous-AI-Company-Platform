@@ -7,6 +7,7 @@ caller's JWT claims and request headers."""
 
 from __future__ import annotations
 
+import asyncio
 import html
 import json
 import random
@@ -465,6 +466,37 @@ async def test_a_change_sent_while_a_run_finishes_starts_the_next_run(serverless
     assert runner.more_work is True  # the workflow starts the next run, which carries it out
     assert await _runner().process_commands() >= 1
     assert await _runner().pending() == 0
+
+
+async def test_the_owner_is_served_while_a_task_runs(serverless):
+    """One task can take minutes (a slow model, a long answer). Meanwhile the run keeps reporting in and carries out
+    the owner's changes, and the dashboard shows them, instead of looking stuck until the task ends."""
+    account = await _linked_account()
+    worker = make_worker()
+    seen: dict = {}
+
+    async def heartbeat() -> str:
+        return (await rpc("acos_dashboard_session", {}, auth=account))["runner"]["heartbeat_at"]
+
+    async def slow_task() -> bool:
+        if seen:
+            return False  # one task only
+        seen["first_heartbeat"] = await heartbeat()
+        sent = await rpc("acos_dashboard_send", {"method": "POST", "path": "/companies",
+                                                 "body": {"name": "Busy Co", "ai_budget_limit": "5"}}, auth=account)
+        for _ in range(200):  # the agent is still thinking...
+            await asyncio.sleep(0.05)
+            result = await rpc("acos_dashboard_result", {"id": sent["id"]}, auth=account)
+            if result["done"]:
+                seen["status"] = result["status"]
+                break
+        seen["later_heartbeat"] = await heartbeat()
+        return True
+
+    worker.run_once = slow_task
+    await _runner(worker=worker, budget=30, linger=0, poll=0.05).run()
+    assert seen["status"] == 201  # carried out and visible while the task was still running
+    assert seen["later_heartbeat"] > seen["first_heartbeat"]
 
 
 async def test_a_run_carries_out_changes_runs_the_agents_and_reports_in(serverless):

@@ -91,7 +91,15 @@ function AgentDetail({ agent, companyId, agents }: { agent: Agent; companyId: st
     <Card title={`${agent.name} · ${agent.title}`}
       action={agent.level !== "executive" && (
         <Button variant="secondary" busy={update.isPending}
-          onClick={() => update.mutate({ status: agent.status === "disabled" ? "idle" : "disabled" })}>
+          onClick={() => {
+            if (agent.status === "disabled") return update.mutate({ status: "idle" });
+            const director = agent.level === "director";
+            if (window.confirm(`Disable ${agent.name}?\n\n${director
+              ? `Work that needs the ${agent.title} stops until you enable it again: a cycle that needs it pauses and asks you.`
+              : `${agent.name} stops taking new tasks until you enable it again.`}`)) {
+              update.mutate({ status: "disabled" });
+            }
+          }}>
           {agent.status === "disabled" ? "Enable" : "Disable"}
         </Button>
       )}>
