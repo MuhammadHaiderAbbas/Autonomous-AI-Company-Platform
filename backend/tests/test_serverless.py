@@ -447,6 +447,47 @@ async def test_the_dashboard_sees_whether_github_accepted_the_wake_up(serverless
             await s.commit()
 
 
+async def test_the_owner_replaces_the_wake_up_token_from_the_dashboard(serverless):
+    """A regenerated wake-up token used to need SQL in Supabase's editor. The owner pastes it in the dashboard
+    instead: it goes to acos_ops.set_dispatch_token() (the setup SQL; Vault in production) and is tried at once."""
+    stranger = _account()
+    account = await _linked_account()
+    token = "github_pat_" + "A1b2C3d4_" * 9
+
+    async def save(value, auth=account):
+        return await rpc("acos_dashboard_wake_token", {"token": value}, auth=auth)
+
+    assert (await save(token, auth=stranger))["status"] == 401
+    assert (await save(token))["status"] == 501  # an older setup: the owner is told what to run
+    async with new_session() as s:
+        await s.execute(text("CREATE SCHEMA acos_ops"))
+        await s.execute(text("CREATE TABLE acos_ops.calls (what TEXT, value TEXT)"))
+        await s.execute(text("CREATE FUNCTION acos_ops.set_dispatch_token(token TEXT) RETURNS void LANGUAGE sql AS "
+                             "$$INSERT INTO acos_ops.calls VALUES ('token', token)$$"))
+        await s.execute(text("CREATE FUNCTION acos_ops.dispatch() RETURNS void LANGUAGE sql AS "
+                             "$$INSERT INTO acos_ops.calls VALUES ('dispatch', NULL)$$"))
+        await s.execute(text("UPDATE runner_state SET woken_at = NULL WHERE id"))
+        await s.commit()
+    try:
+        for bad in ("", "my-new-key", "github_pat_short", f"  {token} trailing", 12345, "sk-ant-" + "x" * 40):
+            assert (await save(bad))["status"] == 422, bad
+        assert await save(f"  {token}\n") == {"ok": True}  # pasted with spaces around it
+        async with new_session() as s:
+            calls = (await s.execute(text("SELECT what, value FROM acos_ops.calls"))).all()
+            woken = (await s.execute(text("SELECT woken_at FROM runner_state"))).scalar()
+        assert calls == [("token", token), ("dispatch", None)]  # stored, then tried
+        assert woken is not None  # the dashboard shows the agents starting while GitHub answers
+        assert (await save("ghp_" + "Z9" * 18))["ok"] is True  # a classic token works too
+
+        for _ in range(8):  # ten tries an hour
+            await save("ghp_" + "Z9" * 18)
+        assert (await save(token))["status"] == 429
+    finally:
+        async with new_session() as s:
+            await s.execute(text("DROP SCHEMA acos_ops CASCADE"))
+            await s.commit()
+
+
 async def test_a_change_sent_while_a_run_finishes_starts_the_next_run(serverless):
     """The database does not wake a new run while the current one reports in, so the current one checks for changes
     once more after it has stopped reporting in, and asks for the next run if it finds one."""

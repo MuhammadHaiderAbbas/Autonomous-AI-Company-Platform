@@ -216,17 +216,21 @@ practice can mean hours between runs, so set this up.
 select vault.create_secret('github_pat_paste-the-token-here', 'acos_dispatch_token');
 ```
 
-To replace it later, for example when it expires:
+Check that it worked: `select updated_at from vault.secrets where name = 'acos_dispatch_token';` shows the time you
+ran it.
+
+**To replace it later** (it expired, or you regenerated it), paste the new token on the dashboard's **Integrations**
+page under **Wake-up token** and press **Save and test**: the card shows GitHub's answer within seconds, and a working
+token starts the agents. This needs `acos_ops.set_dispatch_token()` from the appendix's setup SQL; on an older setup,
+run its second part again first. Or, in the SQL editor:
 
 ```sql
 select vault.update_secret((select id from vault.secrets where name = 'acos_dispatch_token'), 'github_pat_new-token');
 ```
 
-Check that it worked: `select updated_at from vault.secrets where name = 'acos_dispatch_token';` shows the time you
-ran it.
-
 This token is separate from the one you give the agents in the dashboard (step 8). It can only start workflows in
-this repository. Don't regenerate it afterwards: a regenerated or expired token stops working at once. When GitHub
+this repository. Regenerating it on GitHub gives it a new value and stops the old one at once: paste the new value
+under **Wake-up token**, not on the GitHub card, which holds the agents' token. When GitHub
 rejects it, the dashboard's sidebar says so under the agents' status, and its **Run now** button opens the
 workflow's page on GitHub, where **Run workflow** starts the agents by hand. Once they are running they stay awake
 while the dashboard is open (see "What to expect"); otherwise they start only on GitHub's schedule.
@@ -428,7 +432,7 @@ Landing pages already published keep sending signups to Supabase, which is the s
 ## Removing it
 
 ```sql
-drop owned by acos_app;            -- the acos schema, its tables and the nine public functions
+drop owned by acos_app;            -- the acos schema, its tables and the ten public functions
 drop schema if exists acos_ops cascade;
 delete from vault.secrets where name like 'acos\_%';  -- the runner's secrets and the wake-up token
 drop role acos_app;
@@ -506,16 +510,36 @@ language sql stable security definer set search_path = '' as $fn$
   left join net._http_response r on r.id = d.request_id
 $fn$;
 
+-- Replace the wake-up token: the dashboard's Integrations page calls this for a linked owner (only the database
+-- owner can write to Vault).
+create or replace function acos_ops.set_dispatch_token(token text) returns void
+language plpgsql security definer set search_path = '' as $fn$
+declare
+  secret uuid;
+begin
+  if token is null or token !~ '^(github_pat_[A-Za-z0-9_]{20,255}|ghp_[A-Za-z0-9]{20,255})$' then
+    raise exception 'not a GitHub personal access token' using errcode = '22023';
+  end if;
+  select id into secret from vault.secrets where name = 'acos_dispatch_token' limit 1;
+  if secret is null then
+    perform vault.create_secret(token, 'acos_dispatch_token', 'Starts the ACOS Agents workflow');
+  else
+    perform vault.update_secret(secret, token);
+  end if;
+end
+$fn$;
+
 -- Whether a Supabase Auth account still exists: an owner who deleted theirs can link a new one (step 7).
 create or replace function acos_ops.auth_user_exists(uuid) returns boolean
 language sql stable security definer set search_path = '' as $fn$
   select exists (select from auth.users where id = $1)
 $fn$;
 
-revoke all on function acos_ops.dispatch(), acos_ops.wake_status(), acos_ops.auth_user_exists(uuid)
-  from public, anon, authenticated, service_role;
+revoke all on function acos_ops.dispatch(), acos_ops.wake_status(), acos_ops.auth_user_exists(uuid),
+  acos_ops.set_dispatch_token(text) from public, anon, authenticated, service_role;
 grant usage on schema acos_ops to acos_app;
-grant execute on function acos_ops.dispatch(), acos_ops.wake_status(), acos_ops.auth_user_exists(uuid) to acos_app;
+grant execute on function acos_ops.dispatch(), acos_ops.wake_status(), acos_ops.auth_user_exists(uuid),
+  acos_ops.set_dispatch_token(text) to acos_app;
 commit;
 ```
 

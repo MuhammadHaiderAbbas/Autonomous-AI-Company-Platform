@@ -236,6 +236,25 @@ export interface DashboardSession {
 export const getDashboardSession = () => rpc<DashboardSession>("acos_dashboard_session");
 export const claimOwner = (code: string) => rpc<{ linked: boolean }>("acos_dashboard_claim", { code });
 export const wakeRunner = () => rpc<{ woken: boolean }>("acos_dashboard_wake");
+/** Store a new wake-up token (in Supabase Vault) and try it at once: GitHub's answer shows in the session. */
+export const setWakeToken = (token: string) => rpc<{ ok: true }>("acos_dashboard_wake_token", { token });
+
+/** The repository the agents run in, from the latest run's URL ("owner/name"). */
+export function runnerRepository(runUrl: string | null | undefined): string | null {
+  return runUrl?.match(/^https:\/\/github\.com\/([^/]+\/[^/]+)\/actions\/runs\/\d+/)?.[1] ?? null;
+}
+
+/** Whether the wake-up token works, as far as GitHub's latest answer shows. */
+export function wakeTokenState(r: RunnerState): "unknown" | "missing" | "working" | "checking" | "rejected" {
+  const wake = r.wake;
+  if (!wake) return "unknown";
+  if (!wake.token) return "missing";
+  if (wakeProblem(r)) return "rejected";
+  if (wake.status !== null && wake.status >= 200 && wake.status < 300) return "working";
+  if (wake.at && r.started_at && Date.parse(r.started_at) >= Date.parse(wake.at)) return "working";
+  if (wake.at && Date.parse(r.now) - Date.parse(wake.at) < 60_000) return "checking";
+  return "unknown";
+}
 
 /** What the runner is doing, as the dashboard shows it. */
 export function runnerPhase(r: RunnerState): "working" | "starting" | "asleep" {
@@ -254,17 +273,18 @@ export function wakeProblem(r: RunnerState): string | null {
   if (!wake) return null;
   if (!wake.token) {
     return "No wake-up token is set, so the agents start only on GitHub's schedule, which can take hours. " +
-      "Add one: docs/SERVERLESS.md, step 5.";
+      "Add one on the Integrations page.";
   }
   // Only the answer to the latest call counts, and only if no run has started since (a run means it worked).
   if (!wake.at || (r.started_at && Date.parse(r.started_at) >= Date.parse(wake.at))) return null;
-  const fix = "Replace acos_dispatch_token in Supabase Vault (docs/SERVERLESS.md, step 5).";
-  if (wake.status === 401) return `GitHub rejected the wake-up token: it expired or was revoked. ${fix}`;
+  if (wake.status === 401) {
+    return "GitHub rejected the wake-up token: it expired, was regenerated or was revoked. Paste the new one on " +
+      "the Integrations page (Wake-up token). Until then, start the agents on GitHub.";
+  }
   if (wake.status === 403 || wake.status === 404) {
-    return "GitHub won't let the wake-up token start the agents: on GitHub, open the token kept in Vault as " +
-      "acos_dispatch_token (Settings → Developer settings → Fine-grained tokens), give it this repository and " +
-      "Actions: Read and write, and save. Changes apply at once; Vault needs no update. Until then, start the " +
-      "agents on GitHub: once they are running they stay awake while this dashboard is open.";
+    return "GitHub won't let the wake-up token start the agents: it needs this repository and Actions: Read and " +
+      "write. Change that on GitHub (Settings → Developer settings → Fine-grained tokens; no need to paste it " +
+      "again), or paste a token that has it on the Integrations page. Until then, start the agents on GitHub.";
   }
   if (wake.status !== null && (wake.status < 200 || wake.status >= 300)) {
     return `GitHub answered ${wake.status} to the wake-up call. The agents start on GitHub's schedule instead.`;

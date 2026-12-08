@@ -1,7 +1,10 @@
 import { useState, type FormEvent } from "react";
-import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { CreditCard, GitBranch } from "lucide-react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { AlarmClock, CreditCard, GitBranch } from "lucide-react";
 import { api } from "../lib/api";
+import {
+  SERVERLESS, getDashboardSession, runnerRepository, setWakeToken, wakeProblem, wakeTokenState,
+} from "../lib/supabase";
 import { keys, useGitHub, useStripe } from "../lib/queries";
 import type { GitHubIntegration, StripeIntegration } from "../lib/types";
 import { when } from "../lib/format";
@@ -120,6 +123,86 @@ function StripeCard() {
   );
 }
 
+const WAKE_BADGE = {
+  unknown: { tone: "queued", label: "Set" },
+  missing: { tone: "pending", label: "Not set" },
+  working: { tone: "approved", label: "Working" },
+  checking: { tone: "queued", label: "Checking…" },
+  rejected: { tone: "failed", label: "Rejected by GitHub" },
+} as const;
+
+/** Serverless mode: the token that lets the dashboard start the agents (kept in Supabase Vault, not by the agents). */
+function WakeTokenCard() {
+  const qc = useQueryClient();
+  const session = useQuery({ queryKey: ["serverless-session"], queryFn: getDashboardSession });
+  const [token, setToken] = useState("");
+  const [saved, setSaved] = useState(false);
+  const save = useMutation({
+    mutationFn: (value: string) => setWakeToken(value),
+    onSuccess: () => {
+      setToken("");
+      setSaved(true);
+      // GitHub answers within a second or two; read it a few times.
+      for (const ms of [1500, 4000, 9000]) {
+        window.setTimeout(() => void qc.invalidateQueries({ queryKey: ["serverless-session"] }), ms);
+      }
+    },
+  });
+  const runner = session.data?.runner;
+  const state = runner ? wakeTokenState(runner) : "unknown";
+  const problem = runner ? wakeProblem(runner) : null;
+  const repository = runnerRepository(runner?.run_url) ?? "this repository";
+  const submit = (e: FormEvent) => {
+    e.preventDefault();
+    if (token.trim()) save.mutate(token.trim());
+  };
+  return (
+    <Card title={<span className="flex items-center gap-2"><AlarmClock className="size-4" /> Wake-up token</span>}
+      action={runner && <Badge tone={WAKE_BADGE[state].tone}>{WAKE_BADGE[state].label}</Badge>}>
+      <div className="space-y-5" data-testid="wake-token">
+        <p className="text-sm text-slate-400">
+          Lets this dashboard start the agents on GitHub Actions as soon as you make a change. Without a working one,
+          they start only on GitHub's schedule, which can take hours. It is kept in Supabase Vault and can only start
+          the Agents workflow. It is separate from the agents' GitHub token below.
+        </p>
+        {saved && state === "working" && (
+          <p className="rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-3 py-2 text-sm text-emerald-200">
+            GitHub accepted the token: the agents are starting.
+          </p>
+        )}
+        {problem && (
+          <p className="rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-sm text-amber-200">{problem}</p>
+        )}
+        <form onSubmit={submit} className="flex flex-wrap items-end gap-2">
+          <div className="min-w-64 flex-1">
+            <Field label={state === "missing" ? "Token" : "Replace token"}>
+              <input className={inputClass + " font-mono"} type="password" autoComplete="off" value={token}
+                placeholder="github_pat_…" onChange={(e) => setToken(e.target.value)} />
+            </Field>
+          </div>
+          <Button type="submit" busy={save.isPending} disabled={token.trim().length < 20}>Save and test</Button>
+        </form>
+        <ErrorNote error={save.error} />
+        <div className="space-y-2 text-sm text-slate-400">
+          <h3 className="text-[11px] font-medium uppercase tracking-wider text-slate-500">Create the token</h3>
+          <p>
+            On GitHub open <span className="text-slate-200">Settings → Developer settings → Personal access tokens →
+            Fine-grained tokens → Generate new token</span>. Set <span className="text-slate-200">Repository
+            access</span> to <span className="text-slate-200">Only select repositories</span> →{" "}
+            <span className="font-mono text-slate-200">{repository}</span>, and under Repository permissions set{" "}
+            <span className="text-slate-200">Actions</span> to <span className="text-slate-200">Read and write</span>.
+            Nothing else is needed.
+          </p>
+          <p>
+            Regenerating a token on GitHub gives it a new value and stops the old one at once: paste the new value here.
+            Changing an existing token's permissions takes effect without pasting it again.
+          </p>
+        </div>
+      </div>
+    </Card>
+  );
+}
+
 export default function Integrations() {
   const github = useGitHub();
   const qc = useQueryClient();
@@ -142,6 +225,7 @@ export default function Integrations() {
   return (
     <div className="mx-auto max-w-4xl">
       <PageHeader title="Integrations" subtitle="Accounts your companies' agents can use. Credentials are encrypted and never shown again." />
+      {SERVERLESS && <div className="mb-6"><WakeTokenCard /></div>}
       <Card title={<span className="flex items-center gap-2"><GitBranch className="size-4" /> GitHub</span>}
         action={github.data && <Badge tone={github.data.connected ? "approved" : "pending"}>{github.data.connected ? "Connected" : "Not connected"}</Badge>}>
         {github.isLoading ? <Spinner /> : (
@@ -150,6 +234,7 @@ export default function Integrations() {
               Coding agents create one repository per product under this account, push every change as a pull request,
               let GitHub Actions run the tests, and merge only after review and your approval. Nothing is built or run
               on the ACOS server itself.
+              {SERVERLESS && " This is the agents' token for building products; the wake-up token above is separate."}
             </p>
             {github.data?.connected && (
               <div className="flex flex-wrap items-center gap-3 rounded-lg bg-slate-950/60 p-3 text-sm">
