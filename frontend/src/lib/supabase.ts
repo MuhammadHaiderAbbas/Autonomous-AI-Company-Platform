@@ -249,10 +249,9 @@ export function wakeTokenState(r: RunnerState): "unknown" | "missing" | "working
   const wake = r.wake;
   if (!wake) return "unknown";
   if (!wake.token) return "missing";
-  if (wakeProblem(r)) return "rejected";
-  if (wake.status !== null && wake.status >= 200 && wake.status < 300) return "working";
-  if (wake.at && r.started_at && Date.parse(r.started_at) >= Date.parse(wake.at)) return "working";
-  if (wake.at && Date.parse(r.now) - Date.parse(wake.at) < 60_000) return "checking";
+  // GitHub's answer decides: runs also start on the schedule, by hand or from the previous run, without the token.
+  if (wake.status !== null) return wake.status >= 200 && wake.status < 300 ? "working" : "rejected";
+  if (!wake.error && wake.at && Date.parse(r.now) - Date.parse(wake.at) < 60_000) return "checking";
   return "unknown";
 }
 
@@ -263,7 +262,10 @@ export function runnerPhase(r: RunnerState): "working" | "starting" | "asleep" {
   if (age(r.heartbeat_at) < 45_000) return "working";
   const woken = age(r.woken_at);
   const startedSince = r.started_at && r.woken_at && Date.parse(r.started_at) >= Date.parse(r.woken_at);
-  if (woken < 5 * 60_000 && !startedSince && !wakeProblem(r)) return "starting";
+  // A run that handed over to the next one set woken_at after the latest wake-up call: that run starts without the
+  // wake-up token, so it is on its way whatever GitHub said about the token.
+  const handedOver = r.woken_at && r.wake?.at && Date.parse(r.woken_at) > Date.parse(r.wake.at);
+  if (woken < 5 * 60_000 && !startedSince && (handedOver || !wakeProblem(r))) return "starting";
   return "asleep";
 }
 
@@ -275,8 +277,11 @@ export function wakeProblem(r: RunnerState): string | null {
     return "No wake-up token is set, so the agents start only on GitHub's schedule, which can take hours. " +
       "Add one on the Integrations page.";
   }
-  // Only the answer to the latest call counts, and only if no run has started since (a run means it worked).
-  if (!wake.at || (r.started_at && Date.parse(r.started_at) >= Date.parse(wake.at))) return null;
+  if (!wake.at) return null;
+  // GitHub's answer to the latest call counts even after a run has started: runs also start on the schedule, by
+  // hand or from the previous run. A call that got no answer (a timeout) counts only until a run has started.
+  const runSince = r.started_at && Date.parse(r.started_at) >= Date.parse(wake.at);
+  if (wake.status === null && runSince) return null;
   if (wake.status === 401) {
     return "GitHub rejected the wake-up token: it expired, was regenerated or was revoked. Paste the new one on " +
       "the Integrations page (Wake-up token). Until then, start the agents on GitHub.";
